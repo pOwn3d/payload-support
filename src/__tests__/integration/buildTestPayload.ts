@@ -1,4 +1,4 @@
-import { buildConfig, getPayload, type Payload, type CollectionConfig, type SanitizedConfig } from 'payload'
+import { buildConfig, getPayload, type Payload, type CollectionConfig, type Plugin, type SanitizedConfig } from 'payload'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import sharp from 'sharp'
@@ -21,7 +21,7 @@ const Users: CollectionConfig = {
   fields: [{ name: 'name', type: 'text' }],
 }
 
-const Media: CollectionConfig = {
+export const Media: CollectionConfig = {
   slug: 'media',
   upload: { staticDir: '/tmp/payload-support-test-media' },
   fields: [{ name: 'alt', type: 'text' }],
@@ -29,8 +29,15 @@ const Media: CollectionConfig = {
 
 let cached: Promise<Payload> | null = null
 
-/** `overrides` only applies to the first call of a test file (one instance per worker). */
-export function buildTestPayload(overrides: SupportPluginConfig = {}): Promise<Payload> {
+/**
+ * `overrides` only applies to the first call of a test file (one instance per worker).
+ * `collections` replaces the host collections, to mimic another host app.
+ */
+export function buildTestPayload(
+  overrides: SupportPluginConfig = {},
+  collections: CollectionConfig[] = [Users, Media],
+  laterPlugins: Plugin[] = [],
+): Promise<Payload> {
   if (cached) return cached
   process.env.PAYLOAD_SECRET = process.env.PAYLOAD_SECRET || 'test-secret-payload-support-integration'
   cached = (async () => {
@@ -38,13 +45,14 @@ export function buildTestPayload(overrides: SupportPluginConfig = {}): Promise<P
       secret: process.env.PAYLOAD_SECRET as string,
       db: sqliteAdapter({ client: { url: ':memory:' } }),
       editor: lexicalEditor(),
-      collections: [Users, Media],
+      collections,
       plugins: [
         supportPlugin({
           ...overrides,
           features: { chat: false, pendingEmails: false, ...overrides.features },
           skipViews: true,
         }),
+        ...laterPlugins,
       ],
       sharp,
       telemetry: false,

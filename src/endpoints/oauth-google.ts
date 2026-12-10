@@ -3,7 +3,7 @@ import { getFieldsToSign, jwtSign } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import crypto from 'crypto'
 import { dbFind, dbUpdate, dbCreate, dbFindByID } from '../utils/db'
-import { issueTwoFactorChallenge } from '../utils/twoFactorChallenge'
+import { hasTwoFactorProof, issueTwoFactorChallenge } from '../utils/twoFactorChallenge'
 
 /**
  * POST /api/support/oauth/google
@@ -22,13 +22,6 @@ export const OAUTH_STATE_COOKIE = 'support-oauth-state'
 
 /** Same window as the Google authorization code: 10 minutes is plenty. */
 const OAUTH_STATE_MAX_AGE = 600
-
-/**
- * A successful `/support/2fa` verify stamps `twoFactorVerifiedAt`; the marker is
- * valid for this window then consumed. Mirrors `TWO_FA_WINDOW_MS` in
- * `collections/SupportClients.ts` — the two MUST stay in sync.
- */
-const TWO_FA_WINDOW_MS = 5 * 60 * 1000
 
 /**
  * Read one cookie from the request's own `Cookie` header.
@@ -247,9 +240,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
           })) as { twoFactorEnabled?: boolean; twoFactorVerifiedAt?: string | null }
 
           if (twoFactorDoc?.twoFactorEnabled) {
-            const raw = twoFactorDoc.twoFactorVerifiedAt
-            const verifiedAt = raw ? new Date(raw).getTime() : 0
-            if (!(verifiedAt > Date.now() - TWO_FA_WINDOW_MS)) {
+            if (!hasTwoFactorProof(req.headers, clientDoc.id, twoFactorDoc.twoFactorVerifiedAt)) {
               // The authorization code is spent: the client has to restart the
               // whole flow after verifying, so the state goes with it.
               //

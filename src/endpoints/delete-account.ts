@@ -59,6 +59,8 @@ export function createDeleteAccountEndpoint(slugs: CollectionSlugs): Endpoint {
           await payload.login({
             collection: slugs.supportClients as any,
             data: { email: req.user.email!, password: confirmPassword },
+            // The 2FA hook reads the proof cookie from these.
+            req: { headers: req.headers },
           })
         } catch {
           return Response.json(

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLoginEndpoint } from '../endpoints/login'
 import { OAUTH_STATE_COOKIE, createOAuthGoogleEndpoint } from '../endpoints/oauth-google'
 import { resolveSlugs } from '../utils/slugs'
-import { verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
+import { twoFactorProofCookie, verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
 
 const slugs = resolveSlugs()
 
@@ -197,7 +197,7 @@ describe('authentication responses', () => {
     expect(cookies).toContainEqual(expect.stringContaining('Max-Age=0'))
   })
 
-  it('mints the session over Google OAuth once 2FA was verified in the window', async () => {
+  it('does not mint a session over Google OAuth for a browser that did not enter the code', async () => {
     stubGoogleEnv()
     stubGoogleExchange()
 
@@ -206,11 +206,31 @@ describe('authentication responses', () => {
     const response = await endpoint.handler(oauthCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
       body: { code: 'code', state: 'state' },
+      client: { id: 1, email: 'client@example.com', twoFactorEnabled: true, twoFactorVerifiedAt: new Date().toISOString() },
+      update,
+    }) as never)
+
+    expect((await response.json()).requires2FA).toBe(true)
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('payload-token='))).toBe(false)
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { twoFactorVerifiedAt: null } }))
+  })
+
+  it('mints the session over Google OAuth once 2FA was verified in the window', async () => {
+    stubGoogleEnv()
+    stubGoogleExchange()
+
+    const update = vi.fn(async () => ({}))
+    const verifiedAt = new Date()
+    const endpoint = createOAuthGoogleEndpoint(slugs)
+    const response = await endpoint.handler(oauthCallbackReq({
+      // The browser that typed the code holds the matching proof.
+      cookie: `${OAUTH_STATE_COOKIE}=state; ${twoFactorProofCookie(1, verifiedAt).split(';')[0]}`,
+      body: { code: 'code', state: 'state' },
       client: {
         id: 1,
         email: 'client@example.com',
         twoFactorEnabled: true,
-        twoFactorVerifiedAt: new Date().toISOString(),
+        twoFactorVerifiedAt: verifiedAt.toISOString(),
       },
       update,
     }) as never)

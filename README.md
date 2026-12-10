@@ -21,8 +21,35 @@ ships as a template you copy into your own `app/` directory — see
 
 Built and maintained by [ConsilioWEB](https://consilioweb.fr/services/developpement-web/payload-cms).
 
+## Your `users` collection
+
+Everyone in the staff collection (`userCollectionSlug`, default `users`) is treated as support
+staff. Portal clients are signed-in users too, so a rule such as `({ req }) => Boolean(req.user)` is
+not a staff check. The plugin therefore adds two refusals on top of your own rules for that
+collection:
+
+| Who | `create` / `update` / `delete` / `unlock` | `read` / `readVersions` |
+|---|---|---|
+| `support-clients` account | refused | refused |
+| Visitor (not signed in) | refused | your rule |
+| Anyone else | your rule | your rule |
+
+Where you declare no rule, signed-in accounts keep Payload's usual access, and `unlock` is
+staff-only. Server code using the Local API with `overrideAccess: true` (the default) is unaffected,
+and so is Payload's own `first-register` route: while `users` is empty, it lets a visitor create the
+first account, so create your first admin before exposing the app.
+
+Still yours to check:
+
+- Do not put customers or public sign-ups in the staff collection.
+- If your app has **other** auth collections, restrict `users` to staff in your own rules, for
+  example `({ req }) => req.user?.collection === 'users'`.
+- The same reasoning applies to your other collections, `media` first: "signed in" includes portal
+  clients.
+
 ## Table of Contents
 
+- [Your `users` collection](#your-users-collection)
 - [Features](#features)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
@@ -556,7 +583,7 @@ to stay enabled for the endpoint to be registered.
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | `POST` | `/support/login` | public, rate-limited | Portal password login. Sets an `HttpOnly` cookie; the JWT is never returned in JSON. |
-| `POST` | `/support/2fa` | public, rate-limited | Email second factor. **Both** `action: 'send'` and `action: 'verify'` require the short-lived `challenge` returned by `/support/login` (or by the Google callback) alongside `requires2FA`; without it, an anonymous caller who merely knew an address could burn the victim's send quota *or* their 5 verification attempts and lock them out of the only route that clears the 2FA gate. Every accepted `send` returns a refreshed `challenge` — keep the latest one and pass it to `verify` along with the code. |
+| `POST` | `/support/2fa` | public, rate-limited | Email second factor. **Both** `action: 'send'` and `action: 'verify'` require the short-lived `challenge` returned by `/support/login` (or by the Google callback) alongside `requires2FA`; without it, an anonymous caller who merely knew an address could burn the victim's send quota *or* their 5 verification attempts and lock them out of the only route that clears the 2FA gate. Every accepted `send` returns a refreshed `challenge` — keep the latest one and pass it to `verify` along with the code. A successful `verify` also sets an `HttpOnly` `support-2fa` cookie (5 minutes, single use): the login that follows must carry it, so call `verify` and the login from the same browser (`credentials: 'include'` on a cross-origin fetch, forwarded cookies from your own server code). |
 | `POST` | `/support/oauth/google` | public | Google sign-in, optionally restricted by `allowedEmailDomains`. |
 | `GET` | `/support/email-stats` | **staff**, rate-limited | Email pipeline aggregate. Was reachable by any authenticated session before 3.0.1. |
 | `GET` | `/support/export-data` | client | GDPR data export. |
@@ -571,6 +598,10 @@ non-browser caller could simply send twice. If you wrote your own Google button,
 from the callback payload and let the browser carry the cookie (`credentials: 'include'` on a
 cross-origin fetch). The callback also enforces 2FA: an account with `twoFactorEnabled` gets
 `{ requires2FA: true }` and no token, exactly like `/support/login`.
+
+**Portal accounts.** `POST /support-clients/first-register` answers 403. Accounts are created by
+staff, by Google sign-in, by a ticket owner inviting a collaborator, by the conversation import and
+channel webhooks, or by your own server code. The `email` of an account is changed by staff only.
 
 ### AI
 
@@ -695,7 +726,7 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 |---|---|---|---|---|
 | `tickets` | always | The tickets themselves | staff; clients see the tickets they own or collaborate on | staff; a client create keeps only `subject`, `category`, `priority`, `project` |
 | `ticket-messages` | always | Conversation, internal notes, scheduled replies | staff; clients see non-internal, already-sent messages of their tickets | staff; clients only on an accessible ticket, and may edit only their own messages |
-| `support-clients` | always | Portal auth collection (2FA, OAuth, notification preferences) | staff; a client reads their own row | staff; a client updates their own row minus `tier`, `accountManager`, `opportunities`, `notes`, `googleId` and the 2FA internals |
+| `support-clients` | always | Portal auth collection (2FA, OAuth, notification preferences) | staff; a client reads their own row | staff; a client updates their own row minus `email`, `tier`, `accountManager`, `opportunities`, `notes`, `googleId` and the 2FA internals |
 | `ticket-collaborators` | always | Extra clients invited on a ticket — source of truth for client read scope | staff and the invited client | staff only (`update` denied to everyone); the invite endpoint writes with `overrideAccess`. **Fixed slug.** |
 | `ticket-activity-log` | always | Append-only audit trail | staff; clients on their own tickets | nobody — hooks only (`create`/`update` denied) |
 | `canned-responses` | always | Quick reply templates | staff | staff |
@@ -766,7 +797,7 @@ than force the install.
   closed on an empty set. Client writes are validated against that same set.
 - **Allow-listed client writes** — a client-initiated ticket create keeps only `subject`, `category`,
   `priority` and `project`; `client`, `status` and `source` are forced. A client updating their own
-  profile cannot touch `tier`, `accountManager`, `opportunities`, `notes`, `googleId` or the 2FA
+  profile cannot touch `email`, `tier`, `accountManager`, `opportunities`, `notes`, `googleId` or the 2FA
   internals.
 - **Cookie-only portal JWTs** — `HttpOnly`, `SameSite=Lax`, `Path=/`, 2 h max age, and `Secure`
   outside development. Login, OAuth and 2FA responses never return the token in JSON.
@@ -973,6 +1004,24 @@ its own and cannot: `payload migrate` only ever reads your application's migrati
 [Database and updates](#database-and-updates).
 
 ## Upgrading
+
+### SQLite: accounts hit by the two-step 500
+
+Up to 6.1.0, entering a two-step sign-in code (or an expired one) on SQLite answered 500 and left an
+empty string in `two_factor_expiry`. Upgrading stops new occurrences but does not repair those rows:
+the account cannot sign in or reset its password, and the client list in the admin answers 500.
+
+Check first, read-only (the table follows your `support-clients` slug):
+
+```sh
+sqlite3 -readonly path/to/your.db "SELECT COUNT(*) FROM support_clients WHERE two_factor_expiry = '';"
+```
+
+If the count is not `0`, back up the database, then run:
+
+```sql
+UPDATE support_clients SET two_factor_expiry = NULL WHERE two_factor_expiry = '';
+```
 
 ### 5.x → 6.0
 

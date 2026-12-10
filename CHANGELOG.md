@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Account permissions are stricter. Upgrading is recommended. No schema change.
+
+### Changed
+
+- Portal accounts can no longer act on the staff collection, whatever rules the host declares on
+  it; visitors cannot write to it, except through Payload's own `first-register` while it is empty.
+  See *Your `users` collection* in the README.
+- The `email` of a portal account is changed by staff only.
+- `POST /support-clients/first-register` answers 403.
+- Two-step sign-in must be completed from the browser that entered the code (`support-2fa` cookie).
+  The shipped portal needs no change; a custom client has to keep cookies between `verify` and the
+  login.
+
+### Fixed
+
+- Verifying a two-step sign-in code answered 500 on SQLite. **Upgrading does not repair the accounts
+  already hit by this**: run the check in [Upgrading](README.md#sqlite-accounts-hit-by-the-two-step-500).
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three
