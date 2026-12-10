@@ -133,15 +133,15 @@ export function createClientSummariesCollection(slugs: CollectionSlugs): Collect
       create: ({ req }) => req.user?.collection === slugs.users,
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentClientSummaryWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentClientSummaryWhere(req, slugs)) ?? true
       },
       update: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentClientSummaryWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentClientSummaryWhere(req, slugs)) ?? true
       },
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentClientSummaryWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentClientSummaryWhere(req, slugs)) ?? true
       },
     },
     timestamps: true,

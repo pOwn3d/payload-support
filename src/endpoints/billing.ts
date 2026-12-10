@@ -71,7 +71,7 @@ export function createBillingEndpoint(slugs: CollectionSlugs): Endpoint {
           ],
         }
 
-        const scopedWhere = withScope(ticketWhere, await agentTicketWhere(payload, slugs, req.user.id))
+        const scopedWhere = withScope(ticketWhere, await agentTicketWhere(req, slugs))
 
         // Paginate tickets
         const allTickets: Array<Record<string, unknown>> = []

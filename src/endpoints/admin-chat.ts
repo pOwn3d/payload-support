@@ -25,7 +25,7 @@ export function createAdminChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
         const session = url.searchParams.get('session')
         const after = url.searchParams.get('after')
 
-        const scope = await agentChatWhere(payload, slugs, req.user.id)
+        const scope = await agentChatWhere(req, slugs)
 
         if (session) {
           const where: Where = { session: { equals: session } }

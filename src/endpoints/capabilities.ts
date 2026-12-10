@@ -87,7 +87,7 @@ export function createTicketTitleEndpoint(
       if (!Number.isFinite(ticketId) || ticketId <= 0) {
         return Response.json({ error: 'ticketId required' }, { status: 400 })
       }
-      if (!(await agentCanSeeTicket(req.payload, slugs, req.user.id, ticketId))) {
+      if (!(await agentCanSeeTicket(req, slugs, ticketId))) {
         return Response.json({ error: 'Ticket not found' }, { status: 404 })
       }
       const title = await capability.generate(req.payload, ticketId)

@@ -526,7 +526,7 @@ function createCascadeDelete(slugs: CollectionSlugs): CollectionBeforeDeleteHook
   return async ({ id, req }) => {
     // On delete-by-id, Payload runs this hook BEFORE it applies a filtered
     // `delete` access, so the scope is checked again before touching children.
-    if (req.user?.collection === slugs.users && !(await agentCanSeeTicket(req.payload, slugs, req.user.id, id))) {
+    if (req.user?.collection === slugs.users && !(await agentCanSeeTicket(req, slugs, id))) {
       throw new Forbidden(req.t)
     }
     const collections = [slugs.ticketMessages, slugs.ticketActivityLog, slugs.timeEntries, slugs.satisfactionSurveys, slugs.replyDrafts]
@@ -976,7 +976,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       read: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
           // Team scoping (opt-in): agents see their teams' tickets + team-less ones.
-          return (await agentTicketWhere(req.payload, slugs, req.user.id)) ?? true
+          return (await agentTicketWhere(req, slugs)) ?? true
         }
         if (req.user?.collection === slugs.supportClients) {
           // Owner OR collaborator (via ticket-collaborators table).
@@ -1011,7 +1011,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       },
       update: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
-          return (await agentTicketWhere(req.payload, slugs, req.user.id)) ?? true
+          return (await agentTicketWhere(req, slugs)) ?? true
         }
         if (req.user?.collection === slugs.supportClients) {
           return { client: { equals: req.user.id } }
@@ -1020,7 +1020,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       },
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentTicketWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentTicketWhere(req, slugs)) ?? true
       },
     },
     timestamps: true,

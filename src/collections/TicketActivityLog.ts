@@ -70,7 +70,7 @@ export function createTicketActivityLogCollection(slugs: CollectionSlugs): Colle
       create: () => false, // Created only by hooks via overrideAccess
       read: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
-          return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+          return (await agentLinkedWhere(req, slugs)) ?? true
         }
         // Clients can read activity logs only for tickets they own/collaborate on.
         // Constrain by `ticket IN (...)` rather than a nested relationship filter
@@ -84,7 +84,7 @@ export function createTicketActivityLogCollection(slugs: CollectionSlugs): Colle
       update: () => false,
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentLinkedWhere(req, slugs)) ?? true
       },
     },
     timestamps: true,

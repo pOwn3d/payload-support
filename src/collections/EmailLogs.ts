@@ -20,13 +20,13 @@ export function createEmailLogsCollection(slugs: CollectionSlugs): CollectionCon
     access: {
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentTicketNumberWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentTicketNumberWhere(req, slugs)) ?? true
       },
       create: () => false, // Logs are system-generated (server-side uses overrideAccess)
       update: () => false,
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentTicketNumberWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentTicketNumberWhere(req, slugs)) ?? true
       },
     },
     fields: [

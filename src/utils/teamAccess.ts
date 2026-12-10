@@ -1,73 +1,93 @@
-import type { Payload, Where } from 'payload'
+import type { PayloadRequest, Where } from 'payload'
 import type { CollectionSlugs } from './slugs'
-import { dbCount, dbFind } from './db'
+import { dbCount } from './db'
 
 /** Team scoping is opt-in — off by default so existing installs are unaffected. */
 export function isTeamScopingEnabled(): boolean {
   return process.env.SUPPORT_TEAM_SCOPING === '1' || process.env.SUPPORT_TEAM_SCOPING === 'true'
 }
 
-/** Resolve the team IDs an agent belongs to. */
-export async function resolveAgentTeamIds(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: number | string,
-): Promise<Array<number | string>> {
-  try {
-    const teams = await dbFind(payload, slugs.supportTeams, {
-      where: { members: { in: [userId] } },
-      limit: 200,
-      depth: 0,
-      overrideAccess: true,
-    })
-    return teams.docs.map((t) => (t as { id: number | string }).id)
-  } catch {
-    return []
-  }
+type Id = number | string
+
+/**
+ * What a scope is resolved from. Results are memoised on this object, so a
+ * long-lived caller (a stream) passes a fresh one each time it needs a new read.
+ */
+type ScopeReq = Pick<PayloadRequest, 'payload' | 'user'> & Partial<Pick<PayloadRequest, 'transactionID'>>
+
+const perRequest = new WeakMap<object, Map<string, Promise<unknown>>>()
+
+/** Runs `load` once per request and user: `/api/access` replays every access rule. */
+function once<T>(req: ScopeReq, key: string, load: () => Promise<T>): Promise<T> {
+  let entries = perRequest.get(req)
+  if (!entries) perRequest.set(req, (entries = new Map()))
+  const entry = `${req.user?.collection}:${req.user?.id}:${key}`
+  let result = entries.get(entry) as Promise<T> | undefined
+  if (!result) entries.set(entry, (result = load()))
+  return result
+}
+
+/** Narrow read straight from the adapter: no hooks, no population. */
+async function readRows<T>(
+  req: ScopeReq,
+  collection: string,
+  where: Where,
+  select: Record<string, true>,
+): Promise<T[]> {
+  const result = await req.payload.db.find({
+    collection: collection as never,
+    where,
+    select,
+    pagination: false,
+    req,
+  })
+  return result.docs as unknown as T[]
+}
+
+/** Resolve the team IDs the current agent belongs to. */
+function resolveAgentTeamIds(req: ScopeReq, slugs: CollectionSlugs): Promise<Id[]> {
+  return once(req, 'teams', async () => {
+    try {
+      const teams = await readRows<{ id: Id }>(req, slugs.supportTeams, { members: { in: [req.user?.id] } }, {})
+      return teams.map((t) => t.id)
+    } catch {
+      return []
+    }
+  })
 }
 
 /*
  * Agent scope, shared by the collection access rules and the plugin endpoints.
  *
  * Every `agent*Where` helper returns `undefined` when team scoping is off, so the
- * caller keeps its query unchanged (`?? true` in an access rule). Linked records
- * are filtered on a resolved id list rather than on a nested relationship path
- * (`ticket.team`), whose behaviour through the SQLite adapter is not guaranteed.
+ * caller keeps its query unchanged (`?? true` in an access rule). Records linked
+ * to a ticket are filtered through the relationship (`ticket.team`), so the query
+ * stays the same size whatever the number of tickets.
  */
-
-type Id = number | string
 
 /** Matches no row: an empty `in` list must never read as "no filter". */
 const NO_ID = -1
 
-const orNone = (ids: Id[]): Id[] => (ids.length > 0 ? ids : [NO_ID])
+const NOTHING: Where = { id: { equals: NO_ID } }
+
+/**
+ * Longest id list put in a query. SQLite binds at most 32 766 values per
+ * statement; past this, the filters that need a list show less instead of failing.
+ */
+export const MAX_BOUND_VALUES = 30_000
+
+const orNone = (ids: Id[]): Id[] => (ids.length > 0 ? [...ids] : [NO_ID])
+
+/** Alternatives matching a ticket of the agent's teams, or a team-less one. */
+const inTeams = (path: string, teamIds: Id[]): Where[] => [
+  { [path]: { in: orNone(teamIds) } },
+  { [path]: { exists: false } },
+]
 
 /** Tickets of the agent's teams, plus team-less ones. */
-export async function agentTicketWhere(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-): Promise<Where | undefined> {
+export async function agentTicketWhere(req: ScopeReq, slugs: CollectionSlugs): Promise<Where | undefined> {
   if (!isTeamScopingEnabled()) return undefined
-  const teamIds = await resolveAgentTeamIds(payload, slugs, userId)
-  return { or: [{ team: { in: orNone(teamIds) } }, { team: { exists: false } }] }
-}
-
-/** Every ticket outside the agent's scope. */
-async function findHiddenTickets(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-): Promise<Array<{ id: Id; ticketNumber?: string; chatSession?: string; client?: Id }>> {
-  const teamIds = await resolveAgentTeamIds(payload, slugs, userId)
-  const hidden = await dbFind(payload, slugs.tickets, {
-    where: { and: [{ team: { exists: true } }, { team: { not_in: orNone(teamIds) } }] },
-    select: { ticketNumber: true, chatSession: true, client: true },
-    pagination: false,
-    depth: 0,
-    overrideAccess: true,
-  })
-  return hidden.docs
+  return { or: inTeams('team', await resolveAgentTeamIds(req, slugs)) }
 }
 
 /**
@@ -75,85 +95,84 @@ async function findHiddenTickets(
  * that carry no ticket at all stay visible.
  */
 export async function agentLinkedWhere(
-  payload: Payload,
+  req: ScopeReq,
   slugs: CollectionSlugs,
-  userId: Id,
   { field = 'ticket', allowUnlinked = false }: { field?: string; allowUnlinked?: boolean } = {},
 ): Promise<Where | undefined> {
-  const scope = await agentTicketWhere(payload, slugs, userId)
-  if (!scope) return undefined
-  const visible = await dbFind(payload, slugs.tickets, {
-    where: scope,
-    select: {},
-    pagination: false,
-    depth: 0,
-    overrideAccess: true,
+  if (!isTeamScopingEnabled()) return undefined
+  const visible = inTeams(`${field}.team`, await resolveAgentTeamIds(req, slugs))
+  return { or: allowUnlinked ? [{ [field]: { exists: false } }, ...visible] : visible }
+}
+
+/** One column of the tickets outside the agent's scope, without duplicates. */
+function hiddenTicketValues(
+  req: ScopeReq,
+  slugs: CollectionSlugs,
+  column: 'ticketNumber' | 'chatSession' | 'client',
+): Promise<Id[]> {
+  return once(req, `hidden:${column}`, async () => {
+    const teamIds = await resolveAgentTeamIds(req, slugs)
+    const rows = await readRows<Record<string, Id | null | undefined>>(
+      req,
+      slugs.tickets,
+      {
+        and: [
+          { team: { exists: true } },
+          { team: { not_in: orNone(teamIds) } },
+          { [column]: { exists: true } },
+        ],
+      },
+      { [column]: true },
+    )
+    return [...new Set(rows.flatMap((row) => row[column] ?? []).filter((value) => value !== ''))]
   })
-  const linked: Where = { [field]: { in: orNone(visible.docs.map((t) => t.id as Id)) } }
-  return allowUnlinked ? { or: [{ [field]: { exists: false } }, linked] } : linked
 }
 
 /** Records that reference a ticket by its number rather than by relationship. */
-export async function agentTicketNumberWhere(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-): Promise<Where | undefined> {
+export async function agentTicketNumberWhere(req: ScopeReq, slugs: CollectionSlugs): Promise<Where | undefined> {
   if (!isTeamScopingEnabled()) return undefined
-  const numbers = (await findHiddenTickets(payload, slugs, userId)).flatMap((t) => t.ticketNumber || [])
+  const numbers = await hiddenTicketValues(req, slugs, 'ticketNumber')
   if (numbers.length === 0) return undefined
-  return { or: [{ ticketNumber: { exists: false } }, { ticketNumber: { not_in: numbers } }] }
+  const unnumbered: Where = { ticketNumber: { exists: false } }
+  if (numbers.length > MAX_BOUND_VALUES) return unnumbered
+  return { or: [unnumbered, { ticketNumber: { not_in: [...numbers] } }] }
 }
 
 /**
  * Live-chat messages: filtered on their ticket link, and on their session since
  * a ticket can own a whole session without every message carrying the link.
  */
-export async function agentChatWhere(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-): Promise<Where | undefined> {
-  const linked = await agentLinkedWhere(payload, slugs, userId, { allowUnlinked: true })
+export async function agentChatWhere(req: ScopeReq, slugs: CollectionSlugs): Promise<Where | undefined> {
+  const linked = await agentLinkedWhere(req, slugs, { allowUnlinked: true })
   if (!linked) return undefined
-  const sessions = (await findHiddenTickets(payload, slugs, userId)).flatMap((t) => t.chatSession || [])
-  return sessions.length > 0 ? { and: [linked, { session: { not_in: sessions } }] } : linked
+  const sessions = await hiddenTicketValues(req, slugs, 'chatSession')
+  if (sessions.length === 0) return linked
+  if (sessions.length > MAX_BOUND_VALUES) return { ...NOTHING }
+  return { and: [linked, { session: { not_in: [...sessions] } }] }
 }
 
 /**
  * Per-client digests are built from the whole ticket history of a client, so
  * they are only visible when none of that history is outside the agent's scope.
  */
-export async function agentClientSummaryWhere(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-): Promise<Where | undefined> {
+export async function agentClientSummaryWhere(req: ScopeReq, slugs: CollectionSlugs): Promise<Where | undefined> {
   if (!isTeamScopingEnabled()) return undefined
-  const clients = (await findHiddenTickets(payload, slugs, userId)).flatMap((t) => t.client ?? [])
-  return clients.length > 0 ? { client: { not_in: [...new Set(clients)] } } : undefined
+  const clients = await hiddenTicketValues(req, slugs, 'client')
+  if (clients.length === 0) return undefined
+  if (clients.length > MAX_BOUND_VALUES) return { ...NOTHING }
+  return { client: { not_in: [...clients] } }
 }
 
-export async function agentCanSeeClientHistory(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-  clientId: Id,
-): Promise<boolean> {
+export async function agentCanSeeClientHistory(req: ScopeReq, slugs: CollectionSlugs, clientId: Id): Promise<boolean> {
   if (!isTeamScopingEnabled()) return true
-  const hidden = await findHiddenTickets(payload, slugs, userId)
-  return !hidden.some((t) => String(t.client) === String(clientId))
+  const hidden = await hiddenTicketValues(req, slugs, 'client')
+  return !hidden.some((id) => String(id) === String(clientId))
 }
 
-export async function agentCanSeeTicket(
-  payload: Payload,
-  slugs: CollectionSlugs,
-  userId: Id,
-  ticketId: Id,
-): Promise<boolean> {
-  const scope = await agentTicketWhere(payload, slugs, userId)
+export async function agentCanSeeTicket(req: ScopeReq, slugs: CollectionSlugs, ticketId: Id): Promise<boolean> {
+  const scope = await agentTicketWhere(req, slugs)
   if (!scope) return true
-  const found = await dbCount(payload, slugs.tickets, {
+  const found = await dbCount(req.payload, slugs.tickets, {
     where: { and: [{ id: { equals: ticketId } }, scope] },
     overrideAccess: true,
   })

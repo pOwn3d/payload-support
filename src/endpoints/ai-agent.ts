@@ -27,7 +27,7 @@ export function createAiAgentEndpoint(slugs: CollectionSlugs, store?: RateLimitS
         if (!body.ticketId) {
           return Response.json({ error: 'ticketId requis.' }, { status: 400 })
         }
-        if (!(await agentCanSeeTicket(req.payload, slugs, req.user.id, body.ticketId))) {
+        if (!(await agentCanSeeTicket(req, slugs, body.ticketId))) {
           return Response.json({ error: 'Ticket introuvable.' }, { status: 404 })
         }
         const result = await runAiAgent(req.payload, slugs, body.ticketId, {

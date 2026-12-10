@@ -48,7 +48,7 @@ export function createInvoiceEndpoint(slugs: CollectionSlugs): Endpoint {
           ],
         }
 
-        const scopedWhere = withScope(where, await agentTicketWhere(payload, slugs, req.user.id))
+        const scopedWhere = withScope(where, await agentTicketWhere(req, slugs))
 
         const tickets: Array<Record<string, unknown>> = []
         let page = 1

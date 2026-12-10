@@ -41,7 +41,7 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       const url = new URL(req.url || '', 'http://localhost')
       const clientId = url.searchParams.get('clientId')
       if (!clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
-      if (!(await agentCanSeeClientHistory(payload, slugs, req.user.id, clientId))) {
+      if (!(await agentCanSeeClientHistory(req, slugs, clientId))) {
         return Response.json({ error: 'Client not found' }, { status: 404 })
       }
 
@@ -82,7 +82,7 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       const body = await req.json?.() || {}
       const clientId = body.clientId
       if (!clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
-      if (!(await agentCanSeeClientHistory(payload, slugs, req.user.id, clientId))) {
+      if (!(await agentCanSeeClientHistory(req, slugs, clientId))) {
         return Response.json({ error: 'Client not found' }, { status: 404 })
       }
 

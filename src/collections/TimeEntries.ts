@@ -144,15 +144,15 @@ export function createTimeEntriesCollection(slugs: CollectionSlugs): CollectionC
       create: ({ req }) => req.user?.collection === slugs.users,
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentLinkedWhere(req, slugs)) ?? true
       },
       update: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentLinkedWhere(req, slugs)) ?? true
       },
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentLinkedWhere(req, slugs)) ?? true
       },
     },
     timestamps: true,

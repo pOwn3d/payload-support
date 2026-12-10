@@ -27,7 +27,7 @@ export function createEscalateEndpoint(slugs: CollectionSlugs): Endpoint {
           return Response.json({ error: 'invalid-id' }, { status: 400 })
         }
 
-        if (!(await agentCanSeeTicket(req.payload, slugs, req.user.id, ticketId))) {
+        if (!(await agentCanSeeTicket(req, slugs, ticketId))) {
           return Response.json({ error: 'Ticket not found' }, { status: 404 })
         }
 
