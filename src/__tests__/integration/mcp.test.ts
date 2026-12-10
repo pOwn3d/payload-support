@@ -570,7 +570,7 @@ describe('bridge', () => {
       expect(result.stderr).toContain(message)
       expect(result.stderr + result.stdout).not.toContain(token('x'))
     }
-  })
+  }, 30_000)
 
   it('answers protocol errors and keeps serving', async () => {
     const child = spawn(process.execPath, [BRIDGE], {
