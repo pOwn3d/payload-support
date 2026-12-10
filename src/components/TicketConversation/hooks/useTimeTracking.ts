@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import {
-  adjustTimer, decideSave, elapsedSeconds, heartbeat, idleTimer, isSupersededByOtherTimer, loadTimer,
-  confirmedEntry, postTimeEntry, releaseActive, saveTimer, startExclusive, stopOwnTimer, timerOutcomeMessage, type TimerState,
+  adjustTimer, beatTimer, decideSave, elapsedSeconds, haltTimer, idleTimer, loadTimer,
+  confirmedEntry, postTimer, releaseActive, saveTimer, startExclusive, stopOwnTimer, syncTimer, timerOutcomeMessage, type TimerState,
 } from '../../../views/shared/timer'
 
 export function useTimeTracking(id: string | number | undefined, fetchAll: () => void) {
@@ -20,6 +20,8 @@ export function useTimeTracking(id: string | number | undefined, fetchAll: () =>
   const timerKeepAliveRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const timerRef = useRef(timer)
   timerRef.current = timer
+  // Blocks a second click before React has re-rendered the disabled buttons.
+  const timerSendingRef = useRef(false)
 
   const timerRunning = timer.running
   const timerSeconds = elapsedSeconds(timer, Date.now())
@@ -41,10 +43,16 @@ export function useTimeTracking(id: string | number | undefined, fetchAll: () =>
     const restored = loadTimer(localStorage, id)
     timerRef.current = restored
     setTimer(restored)
+    const pauseOnLeave = () => {
+      if (timerRef.current.running) stopOwnTimer(localStorage, id, timerRef.current, Date.now())
+    }
+    // Closing or reloading the tab does not run the cleanup below.
+    window.addEventListener('pagehide', pauseOnLeave)
     return () => {
+      window.removeEventListener('pagehide', pauseOnLeave)
       stopIntervals()
       // Leaving the page or switching ticket pauses the timer, it never keeps counting.
-      if (timerRef.current.running) stopOwnTimer(localStorage, id, timerRef.current, Date.now())
+      pauseOnLeave()
     }
   }, [id])
 
@@ -76,19 +84,21 @@ export function useTimeTracking(id: string | number | undefined, fetchAll: () =>
     }
   }
 
-  const handleTimerStart = (reset = false) => {
+  const handleTimerStart = () => {
     if (id === undefined || timerRef.current.running) return
     setTimerError('')
     // The duration waiting for confirmation is about to change.
     setPendingConfirm(null)
-    const base = reset ? idleTimer() : timerRef.current
-    const started = startExclusive(localStorage, id, base, Date.now())
+    // Resume from the stored total: another tab may have added to it or recorded it.
+    const started = startExclusive(localStorage, id, haltTimer(localStorage, id, Date.now()), Date.now())
     timerRef.current = started
     setTimer(started)
     stopIntervals()
     timerIntervalRef.current = setInterval(() => {
-      if (isSupersededByOtherTimer(localStorage, id)) { handleTimerStop(); return }
-      commit(heartbeat(timerRef.current, Date.now()))
+      const beat = beatTimer(localStorage, id, timerRef.current, Date.now())
+      if (!beat) { handleTimerStop(); return }
+      timerRef.current = beat
+      setTimer(beat)
       setTick((n) => n + 1)
     }, 1000)
     timerKeepAliveRef.current = setInterval(() => {
@@ -104,27 +114,35 @@ export function useTimeTracking(id: string | number | undefined, fetchAll: () =>
     setTimer(stopped)
   }
 
+  /** Shows what storage holds after another tab (or a send) changed it. */
+  const refreshTimer = () => {
+    if (id === undefined) return
+    const next = syncTimer(localStorage, id, timerRef.current)
+    if (!next.running) stopIntervals()
+    timerRef.current = next
+    setTimer(next)
+    setPendingConfirm(null)
+  }
+
   const submitTimer = async (minutes: number, confirmed: boolean) => {
-    if (!id) return
+    if (!id || timerSendingRef.current) return
+    timerSendingRef.current = true
     setAddingTime(true)
     setTimerError('')
-    try {
-      const outcome = await postTimeEntry(fetch, { ticketId: id, minutes, description: timerDescription.trim() || 'Timer', now: new Date(), confirmed })
-      if (outcome === 'sent') {
-        setTimeSuccess(`${minutes} min ajoutées (timer)`)
-        setTimeout(() => setTimeSuccess(''), 3000)
-        setPendingConfirm(null)
-        setTimerDescription('')
-        stopIntervals()
-        commit(idleTimer())
-        releaseActive(localStorage, id)
-        fetchAll()
-      } else {
-        setTimerError(timerOutcomeMessage(outcome))
-      }
-    } finally {
-      setAddingTime(false)
+    // postTimer never throws, so the guard is always released.
+    const outcome = await postTimer(localStorage, fetch, timerRef.current, { ticketId: id, minutes, description: timerDescription.trim() || 'Timer', now: new Date(), confirmed })
+    timerSendingRef.current = false
+    setAddingTime(false)
+    if (outcome === 'sent') {
+      setTimeSuccess(`${minutes} min ajoutées (timer)`)
+      setTimeout(() => setTimeSuccess(''), 3000)
+      setTimerDescription('')
+      refreshTimer()
+      fetchAll()
+      return
     }
+    setTimerError(timerOutcomeMessage(outcome))
+    if (outcome === 'changed') { refreshTimer(); fetchAll() }
   }
 
   const handleTimerSave = async () => {
@@ -144,6 +162,11 @@ export function useTimeTracking(id: string | number | undefined, fetchAll: () =>
   const handleTimerConfirmCancel = () => setPendingConfirm(null)
 
   const handleTimerDiscard = () => {
+    if (id !== undefined && haltTimer(localStorage, id, Date.now()).accumulatedMs !== timerRef.current.accumulatedMs) {
+      // Never discard time this page has not shown.
+      refreshTimer()
+      return
+    }
     stopIntervals()
     commit(idleTimer())
     if (id !== undefined) releaseActive(localStorage, id)
@@ -154,8 +177,10 @@ export function useTimeTracking(id: string | number | undefined, fetchAll: () =>
   /** Manual +/- adjustment of the accumulated time. */
   const setTimerSeconds = (update: (prev: number) => number) => {
     setPendingConfirm(null)
-    const current = elapsedSeconds(timerRef.current, Date.now())
-    commit(adjustTimer(timerRef.current, (update(current) - current) / 60))
+    if (id === undefined) return
+    const base = haltTimer(localStorage, id, Date.now())
+    const current = elapsedSeconds(base, Date.now())
+    commit(adjustTimer(base, (update(current) - current) / 60))
   }
 
   return {
