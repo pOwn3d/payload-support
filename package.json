@@ -55,7 +55,8 @@
     "scripts/uninstall-data.mjs",
     "README.md",
     "LICENSE",
-    "scripts"
+    "scripts",
+    "!scripts/pin-floor-versions.mjs"
   ],
   "scripts": {
     "build": "tsup && tsc -p tsconfig.types.json && node scripts/copy-subpath-types.mjs && node scripts/verify-dist-imports.mjs",
@@ -103,15 +104,15 @@
   "license": "MIT",
   "packageManager": "pnpm@11.25.0",
   "peerDependencies": {
-    "@payloadcms/next": "^3.79.1",
-    "next": "^15.2.9 || ^16.0.0",
-    "payload": "^3.79.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "@payloadcms/richtext-lexical": "^3.79.1"
+    "@payloadcms/next": "^3.94.2",
+    "next": "^16.4.5",
+    "payload": "^3.94.2",
+    "react": "~19.0.9 || ~19.1.10 || ~19.2.9 || ^19.3.1",
+    "react-dom": "~19.0.9 || ~19.1.10 || ~19.2.9 || ^19.3.1",
+    "@payloadcms/richtext-lexical": "^3.94.2"
   },
   "engines": {
-    "node": ">=20.9.0"
+    "node": "^22.24.0 || ^24.24.0 || >=26.15.0"
   },
   "publishConfig": {
     "access": "public",
@@ -119,24 +120,26 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@payloadcms/db-sqlite": "3.94.2",
-    "@payloadcms/graphql": "3.94.2",
-    "@payloadcms/next": "3.94.2",
-    "@payloadcms/richtext-lexical": "3.94.2",
-    "@payloadcms/translations": "3.94.2",
-    "@payloadcms/ui": "3.94.2",
+    "@payloadcms/db-sqlite": "3.95.0",
+    "@payloadcms/graphql": "3.95.0",
+    "@payloadcms/next": "3.95.0",
+    "@payloadcms/richtext-lexical": "3.95.0",
+    "@payloadcms/translations": "3.95.0",
+    "@payloadcms/ui": "3.95.0",
     "@playwright/test": "^1.63.0",
     "@types/pdfkit": "^0.17.6",
     "@types/react": "^19.2.18",
     "@types/react-dom": "~19.2.7",
     "@types/sanitize-html": "^2.16.1",
+    "@types/semver": "^7.8.0",
     "@types/web-push": "^3.6.4",
     "esbuild-sass-plugin": "^3.7.0",
     "happy-dom": "^21.0.4",
     "next": "^16.4.6",
-    "payload": "3.94.2",
+    "payload": "3.95.0",
     "react": "^19.2.9",
     "react-dom": "^19.2.9",
+    "semver": "^7.8.6",
     "sharp": "^0.35.5",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
@@ -144,7 +147,7 @@
   },
   "dependencies": {
     "pdfkit": "^0.19.1",
-    "sanitize-html": "^2.17.7",
+    "sanitize-html": "^2.18.2",
     "web-push": "^3.6.7"
   },
   "peerDependenciesMeta": {

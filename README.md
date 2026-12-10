@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@consilioweb/payload-support.svg)](https://www.npmjs.com/package/@consilioweb/payload-support)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![payload](https://img.shields.io/badge/payload-%5E3.79.1-blue.svg)](https://payloadcms.com)
+[![payload](https://img.shields.io/badge/payload-%5E3.94.2-blue.svg)](https://payloadcms.com)
 
 ## About
 
@@ -88,18 +88,13 @@ pnpm add @consilioweb/payload-support
 **Peer dependencies** — all five are required, none is optional:
 
 ```bash
-pnpm add payload@^3.79.1 @payloadcms/next@^3.79.1 next@^15.2.9 react@^19 react-dom@^19
+pnpm add payload@^3.94.2 @payloadcms/next@^3.94.2 next@^16.4.5 react@^19.3.1 react-dom@^19.3.1
 ```
 
-- `payload@^3.79.1` — the floor is a security floor, and it is stated as such rather than
-  dressed up as an API constraint. Below 3.79.1 Payload is vulnerable to a pre-authentication
-  account takeover (GHSA-hp5w-3hxx-vmwf) and to a SQL injection, so a range that admitted those
-  versions — the previous `^3.37.0` did — let an install satisfy this plugin's requirements while
-  remaining exploitable. The API surface allows lower: the Google OAuth endpoint imports `jwtSign`
-  and `getFieldsToSign` from the `payload` barrel, and a missing named export fails the whole
-  `payload.config.ts` rather than just that endpoint, but both have been exported since 3.37 and
-  every symbol this package imports was verified present in 3.79.1. CI builds and tests against
-  3.94.2; the rest of the range from 3.79.1 up is permitted on that verification, not on a test run.
+- `payload@^3.94.2`, `next@^16.4.5`, React `19.0.9` / `19.1.10` / `19.2.9` / `19.3.1` or later in
+  their line: these are security floors, not API constraints. See [Requirements](#requirements) for
+  the advisories behind each one. CI runs the typecheck, the tests and the build twice: on the
+  lockfile and on the lowest declared versions.
 - `@payloadcms/next` and `next` — the 13 admin views are registered unless you pass
   `skipViews: true`, and each imports `DefaultTemplate` from `@payloadcms/next/templates` plus
   `next/navigation` / `next/link` statically. Both are already present in any Payload 3 admin app.
@@ -206,7 +201,7 @@ What your app must provide for those pages to work:
 |---|---|
 | The `@payload-config` alias | The authenticated pages call `getPayload({ config })` directly. Standard in a `create-payload-app` project. |
 | **Tailwind CSS** | 29 of the 32 portal components are styled with Tailwind utility classes only. Without Tailwind the portal renders unstyled. |
-| `@payloadcms/richtext-lexical` | `auth/faq/page.tsx` renders knowledge-base entries with `RichText` from `@payloadcms/richtext-lexical/react`. It is **not** a peer dependency of this plugin — add it yourself if you mount the FAQ page. |
+| `@payloadcms/richtext-lexical` | `auth/faq/page.tsx` renders knowledge-base entries with `RichText` from `@payloadcms/richtext-lexical/react`. It is an **optional** peer dependency of this plugin (`^3.94.2`): add it yourself if you mount the FAQ page. |
 | `NEXT_PUBLIC_SERVER_URL` | Email and portal links are built from it. |
 | `NEXT_PUBLIC_SUPPORT_PHONE` | The ticket detail page prints a support phone number; without this variable it prints the placeholder `01 23 45 67 89` to your clients. |
 
@@ -742,20 +737,23 @@ import type { SupportPluginConfig, SupportFeatures } from '@consilioweb/payload-
 
 ## Requirements
 
-| Requirement | Range | Source |
+| Requirement | Range | Why this floor |
 |---|---|---|
-| Node.js | `>=20.9.0` | `engines.node` |
-| Payload | `^3.79.1` | `peerDependencies.payload` |
-| `@payloadcms/next` | `^3.79.1` | `peerDependencies` |
-| Next.js | `^15.2.9 \|\| ^16.0.0` | `peerDependencies` |
-| React / React DOM | `^19.0.0` | `peerDependencies` |
-| `@anthropic-ai/sdk` | any recent version | Runtime-only, install it yourself if you use the AI features |
-| `@payloadcms/richtext-lexical` | any 3.x | Only if you mount the portal FAQ page |
+| Node.js | `^22.24.0 \|\| ^24.24.0 \|\| >=26.15.0` | Node.js security releases of 9 December 2026 ([22.24.0](https://github.com/nodejs/node/releases/tag/v22.24.0), [24.24.0](https://github.com/nodejs/node/releases/tag/v24.24.0), [26.15.0](https://github.com/nodejs/node/releases/tag/v26.15.0)) |
+| Payload | `^3.94.2` | [3.94.2](https://github.com/payloadcms/payload/releases/tag/v3.94.2) security release (GHSA-2fff-q58h-cwj3 among others) and the ones before it |
+| `@payloadcms/next` | `^3.94.2` | Same version as `payload` |
+| Next.js | `^16.4.5` | GHSA-2464-fhr4-w9xw (critical) and GHSA-pc58-hwjq-p385, among others |
+| React / React DOM | `~19.0.9 \|\| ~19.1.10 \|\| ~19.2.9 \|\| ^19.3.1` | GHSA-xqc2-xf4c-x3h3 (critical, `react-server-dom-*`, matched to the React version); same range as Payload 3.94 |
+| `@payloadcms/richtext-lexical` | `^3.94.2` | Optional: only if you mount the portal FAQ page |
+| `@anthropic-ai/sdk` | `0.91.1` or later recommended | Runtime-only, install it yourself if you use the AI features |
 
-Installing on Node 18, React 18, Next 14 or Payload < 3.79.1 warns, and fails outright under
-`engine-strict` or a strict peer resolver. Payload below 3.79.1 is additionally vulnerable to a
-pre-authentication account takeover (GHSA-hp5w-3hxx-vmwf) and to a SQL injection: upgrade rather
-than force the install.
+An install below these ranges warns, or fails under `engine-strict` or a strict peer resolver (npm
+refuses a peer conflict by default). Upgrade rather than force it. Next.js 15 is no longer accepted,
+although Payload itself still accepts 15.2 to 15.4: those lines have no fix for the critical
+advisories.
+
+These floors cover the packages listed above, as of 10 December 2026, not their own dependencies:
+Payload pins some of them (`undici`, for one). Run your package manager's audit on your site.
 
 ## Security
 
@@ -931,7 +929,7 @@ so it lists them as a manual decision instead of guessing.
 ## Troubleshooting
 
 **`useServerFunctions must be used within ServerFunctionsProvider`** — align every `@payloadcms/*`
-package on the same version, 3.75 or later.
+package on the same version, 3.94.2 or later.
 
 **`SQLITE_BUSY` / database is locked during seed** — make the seed sequential (no `Promise.all` on
 inserts) and add `busyTimeout: 10000` to the SQLite adapter.
@@ -973,6 +971,20 @@ its own and cannot: `payload migrate` only ever reads your application's migrati
 [Database and updates](#database-and-updates).
 
 ## Upgrading
+
+### 6.x → next major (raised version floors)
+
+1. Upgrade Node.js, Payload, every `@payloadcms/*` package, Next.js and React to the ranges in
+   [Requirements](#requirements). A site on Next.js 15 has to move to Next.js 16 first.
+2. If you come from a Payload version below 3.90.0, read its
+   [release notes](https://github.com/payloadcms/payload/releases/tag/v3.90.0), then, on a relational
+   database, back it up and run:
+
+   ```bash
+   pnpm payload generate:types
+   pnpm payload migrate:create payload-3-90
+   pnpm payload migrate
+   ```
 
 ### 5.x → 6.0
 
@@ -1099,7 +1111,7 @@ If this plugin saves you time, consider [buying me a coffee](https://buymeacoffe
 MIT — see [LICENSE](LICENSE).
 
 **Runtime dependencies.** The package has exactly three, declared in `package.json`: `pdfkit`
-(^0.19.1, MIT), `sanitize-html` (^2.17.7, MIT) and `web-push` (^3.6.7, **MPL-2.0**). MPL-2.0 is the
+(^0.19.1, MIT), `sanitize-html` (^2.18.2, MIT) and `web-push` (^3.6.7, **MPL-2.0**). MPL-2.0 is the
 only reciprocal licence in that set, and its copyleft is per **file**, not per work: §3.3 lets a
 Larger Work be distributed under other terms. `payload-support` neither modifies nor bundles
 `web-push` — it imports it as an external dependency, which you can check in `dist/index.js:5` and
