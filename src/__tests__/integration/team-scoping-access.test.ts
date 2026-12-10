@@ -18,7 +18,7 @@ import { createSplitTicketEndpoint } from '../../endpoints/split-ticket'
 import { createMergeTicketsEndpoint } from '../../endpoints/merge-tickets'
 import { createAdminChatGetEndpoint } from '../../endpoints/admin-chat'
 import { createAdminChatStreamEndpoint } from '../../endpoints/admin-chat-stream'
-import { MAX_BOUND_VALUES, agentChatWhere, agentClientSummaryWhere, agentTicketNumberWhere } from '../../utils/teamAccess'
+import { MAX_BOUND_VALUES, MAX_CLIENT_IDS, agentChatWhere, agentClientSummaryWhere, agentTicketNumberWhere } from '../../utils/teamAccess'
 
 const PW = 'test-pw-12345'
 const slugs = resolveSlugs()
@@ -176,6 +176,23 @@ describe('ticket-linked collections follow team scoping', () => {
     expect(texts).toEqual(['chat a', 'chat free', 'chat none'])
   })
 
+  it('satisfaction surveys attached to a chat session', async () => {
+    const survey = (key: string) =>
+      create('satisfaction-surveys', { source: 'live-chat', chatSession: `session-${key}`, client: clientA.id, rating: 5 })
+    const added = [await survey('a'), await survey('b'), await survey('free')]
+    try {
+      const rows = await readAs(agentA, 'satisfaction-surveys')
+      expect(rows.flatMap((r) => r.chatSession ?? []).sort()).toEqual(['session-a', 'session-free'])
+      // Ticket surveys carry no session and stay listed.
+      expect(ticketsOf(rows.filter((r) => r.source === 'ticket'))).toEqual(ids('a', 'none'))
+      await expect(
+        payload.delete({ collection: 'satisfaction-surveys', id: added[1].id as number, overrideAccess: false, user: asUser(agentA) as never }),
+      ).rejects.toThrow()
+    } finally {
+      for (const row of added) await payload.delete({ collection: 'satisfaction-surveys', id: row.id as number, overrideAccess: true })
+    }
+  })
+
   it('client-summaries', async () => {
     expect((await readAs(agentA, 'client-summaries')).map((r) => r.summary)).toEqual(['summary a'])
     expect((await readAs(agentB, 'client-summaries')).map((r) => r.summary)).toEqual(['summary b'])
@@ -228,6 +245,32 @@ describe('plugin endpoints follow team scoping', () => {
       call(createClientIntelligenceEndpoint(slugs)[1], agentA, { body: { clientId: clientB.id } }),
     ])
     expect(responses.map((r) => r.status)).toEqual(responses.map(() => 404))
+  })
+
+  const otherSpellings = (id: Id) => [`0${id}`, `${id}.0`, ` ${id}`, `${id}e0`, `0x${Number(id).toString(16)}`]
+
+  it('accepts a client id written as a plain integer only', async () => {
+    const [read, refresh] = createClientIntelligenceEndpoint(slugs)
+    for (const spelling of otherSpellings(clientB.id)) {
+      const got = await call(read, agentA, { query: `?clientId=${encodeURIComponent(spelling)}` })
+      const posted = await call(refresh, agentA, { body: { clientId: spelling } })
+      expect([spelling, got.status, posted.status]).toEqual([spelling, 400, 400])
+    }
+    for (const value of [[clientB.id], { id: clientB.id }, true, -1, 1.5]) {
+      const posted = await call(refresh, agentA, { body: { clientId: value } })
+      expect([value, posted.status]).toEqual([value, 400])
+    }
+    // The plain form still reaches the guard, as a number or as a string.
+    for (const value of [clientB.id, String(clientB.id)]) {
+      expect((await call(refresh, agentA, { body: { clientId: value } })).status).toBe(404)
+    }
+  })
+
+  it('refuses to merge a ticket into itself, however its id is written', async () => {
+    const response = await call(createMergeTicketsEndpoint(slugs), agentA, {
+      body: { sourceTicketId: `0${tickets.a.id}`, targetTicketId: tickets.a.id },
+    })
+    expect(response.status).toBe(400)
   })
 
   it('keeps those actions available on a visible ticket', async () => {
@@ -421,6 +464,34 @@ describe('scope resolution cost', () => {
     const chat = await agentChatWhere(req(), slugs)
     expect(chat).toEqual({ id: { equals: -1 } })
   })
+
+  // Real access rules and real SQL; only the list of hidden values is simulated.
+  it.each([
+    ['client-summaries', MAX_CLIENT_IDS],
+    ['client-summaries', MAX_CLIENT_IDS + 1],
+    ['client-summaries', 17_000],
+    ['email-logs', MAX_BOUND_VALUES],
+    ['chat-messages', MAX_BOUND_VALUES],
+    ['satisfaction-surveys', MAX_BOUND_VALUES],
+    ['satisfaction-surveys', MAX_BOUND_VALUES + 1],
+  ])('lists %s with %i hidden values on a real database', async (collection, size) => {
+    const rows = Array.from({ length: size }, (_, i) => ({
+      id: 1_000_000 + i, ticketNumber: `N-${i}`, chatSession: `s-${i}`, client: 1_000_000 + i,
+    }))
+    const real = payload.db.find.bind(payload.db)
+    const spy = vi.spyOn(payload.db, 'find').mockImplementation((async (args: { collection: string; select?: Record<string, true> }) =>
+      args.collection === 'tickets' && (args.select?.ticketNumber || args.select?.chatSession || args.select?.client)
+        ? { docs: rows }
+        : real(args as never)) as never)
+    try {
+      const page = await payload.find({ collection: collection as never, overrideAccess: false, user: asUser(agentA) as never, depth: 0 })
+      // None of the simulated values matches a stored row, so only the cap can empty the list.
+      if (collection === 'client-summaries' && size > MAX_CLIENT_IDS) expect(page.totalDocs).toBe(0)
+      else expect(page.totalDocs).toBeGreaterThan(0)
+    } finally {
+      spy.mockRestore()
+    }
+  }, 60_000)
 
   it('reads the scope again on every poll of an open stream', async () => {
     const abort = new AbortController()

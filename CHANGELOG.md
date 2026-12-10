@@ -26,8 +26,11 @@ collections: generate and run a migration. The entries under *Changed* apply to 
 - **Message and ticket-linked record access is aligned with team scoping.** With
   `SUPPORT_TEAM_SCOPING` enabled, collections and plugin endpoints now apply the same ticket scope
   as the `tickets` collection, and a split ticket keeps the team of its source. Email logs, chat
-  sessions and client summaries are filtered through a list of values: past 30,000 entries they
-  show less rather than fail. Without the variable, nothing changes.
+  messages, satisfaction surveys and client summaries are filtered through a list of values: past
+  30,000 entries (15,000 clients for client summaries) these lists show less. Without the variable,
+  team scoping changes nothing.
+- `/support/client-intelligence` takes `clientId` as a plain positive integer and answers 400 to
+  any other form.
 
 ### Fixed
 

@@ -42,6 +42,11 @@ export function createMergeTicketsEndpoint(slugs: CollectionSlugs): Endpoint {
         if (!source) return Response.json({ error: 'Ticket source introuvable' }, { status: 404 })
         if (!target) return Response.json({ error: 'Ticket cible introuvable' }, { status: 404 })
 
+        // Compared again on the stored ids: two spellings can name the same ticket.
+        if (String(source.id) === String(target.id)) {
+          return Response.json({ error: 'Impossible de fusionner un ticket avec lui-même' }, { status: 400 })
+        }
+
         const sourceClient = typeof source.client === 'object' ? (source.client as any).id : source.client
         const targetClient = typeof target.client === 'object' ? (target.client as any).id : target.client
 
