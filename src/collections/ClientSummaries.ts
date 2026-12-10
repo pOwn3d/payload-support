@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs.js'
+import { agentClientSummaryWhere } from '../utils/teamAccess'
 
 /**
  * Client Intelligence Summaries
@@ -130,9 +131,18 @@ export function createClientSummariesCollection(slugs: CollectionSlugs): Collect
     // AI-generated client intelligence to it while locking the real agents out.
     access: {
       create: ({ req }) => req.user?.collection === slugs.users,
-      read: ({ req }) => req.user?.collection === slugs.users,
-      update: ({ req }) => req.user?.collection === slugs.users,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      read: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentClientSummaryWhere(req.payload, slugs, req.user.id)) ?? true
+      },
+      update: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentClientSummaryWhere(req.payload, slugs, req.user.id)) ?? true
+      },
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentClientSummaryWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     timestamps: true,
   }

@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 /**
  * Pending client notifications, queued instead of sent immediately when the
@@ -15,8 +16,14 @@ export function createNotificationQueueCollection(slugs: CollectionSlugs): Colle
       // Internal: written/drained only via overrideAccess (hooks + cron).
       create: () => false,
       update: () => false,
-      read: ({ req }) => req.user?.collection === slugs.users,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      read: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+      },
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+      },
     },
     fields: [
       { name: 'client', type: 'relationship', relationTo: slugs.supportClients, required: true, index: true, label: 'Client' },

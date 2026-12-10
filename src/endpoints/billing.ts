@@ -2,6 +2,7 @@ import type { Endpoint, Where } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
+import { agentTicketWhere, withScope } from '../utils/teamAccess'
 
 const PAGE_SIZE = 500
 const MAX_PAGES = 50
@@ -70,6 +71,8 @@ export function createBillingEndpoint(slugs: CollectionSlugs): Endpoint {
           ],
         }
 
+        const scopedWhere = withScope(ticketWhere, await agentTicketWhere(payload, slugs, req.user.id))
+
         // Paginate tickets
         const allTickets: Array<Record<string, unknown>> = []
         let ticketPage = 1
@@ -77,7 +80,7 @@ export function createBillingEndpoint(slugs: CollectionSlugs): Endpoint {
 
         while (ticketHasMore && ticketPage <= MAX_PAGES) {
           const batch = await dbFind(payload, slugs.tickets, {
-            where: ticketWhere,
+            where: scopedWhere,
             limit: PAGE_SIZE,
             page: ticketPage,
             // depth 2 is required: we read ticket.project.client.company below.

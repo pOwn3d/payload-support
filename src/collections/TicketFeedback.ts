@@ -1,6 +1,7 @@
 import type { CollectionConfig, CollectionAfterChangeHook } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { createAdminNotification } from '../utils/adminNotification'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -55,12 +56,16 @@ export function createTicketFeedbackCollection(slugs: CollectionSlugs, options?:
         if (req.user?.collection === slugs.supportClients) return true
         return false
       },
-      read: ({ req }) => {
-        // Admins only — keeps feedback private from clients
-        return req.user?.collection === slugs.users
+      // Admins only — keeps feedback private from clients
+      read: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
       },
       update: () => false,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+      },
     },
     fields: [
       {

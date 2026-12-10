@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind, dbFindByID, dbCreate, dbUpdate, dbDelete } from '../utils/db'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 /**
  * POST /api/support/merge-tickets
@@ -26,6 +27,12 @@ export function createMergeTicketsEndpoint(slugs: CollectionSlugs): Endpoint {
         if (sourceTicketId === targetTicketId) {
           return Response.json({ error: 'Impossible de fusionner un ticket avec lui-même' }, { status: 400 })
         }
+
+        const visible = await Promise.all(
+          [sourceTicketId, targetTicketId].map((id) => agentCanSeeTicket(payload, slugs, req.user.id, id)),
+        )
+        if (!visible[0]) return Response.json({ error: 'Ticket source introuvable' }, { status: 404 })
+        if (!visible[1]) return Response.json({ error: 'Ticket cible introuvable' }, { status: 404 })
 
         const [source, target] = await Promise.all([
           dbFindByID(payload, slugs.tickets, { id: sourceTicketId, depth: 0, overrideAccess: true }),

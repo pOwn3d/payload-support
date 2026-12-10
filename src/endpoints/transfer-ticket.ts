@@ -5,6 +5,7 @@ import { escapeHtml, emailWrapper, emailButton, emailParagraph } from '../utils/
 import { readSupportSettings } from '../utils/readSettings'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { dbFindByID, dbFind, dbCreate, dbCount } from '../utils/db'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 // Simple RFC-5322 style sanity check — same level of strictness as the
 // portal forms used elsewhere in the plugin. Server-side validation only;
@@ -94,6 +95,9 @@ export function createTransferTicketEndpoint(slugs: CollectionSlugs, store?: Rat
             : ticket.client === req.user.id)
         if (!isAdmin && !isOwner) {
           return Response.json({ error: 'Forbidden' }, { status: 403 })
+        }
+        if (isAdmin && !(await agentCanSeeTicket(payload, slugs, req.user.id, ticketId))) {
+          return Response.json({ error: 'Ticket introuvable' }, { status: 404 })
         }
 
         // Fail-closed in-memory rate limit (per user + ticket): enforced even

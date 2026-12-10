@@ -7,6 +7,7 @@ import {
   verifySecret,
   type InboundEmailInput,
 } from '../utils/webhookSecurity'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 export function createInboundEmailEndpoint(
   capability: NonNullable<SupportCapabilities['inboundEmail']>,
@@ -85,6 +86,9 @@ export function createTicketTitleEndpoint(
       const ticketId = Number(new URL(req.url || '', 'http://localhost').searchParams.get('ticketId'))
       if (!Number.isFinite(ticketId) || ticketId <= 0) {
         return Response.json({ error: 'ticketId required' }, { status: 400 })
+      }
+      if (!(await agentCanSeeTicket(req.payload, slugs, req.user.id, ticketId))) {
+        return Response.json({ error: 'Ticket not found' }, { status: 404 })
       }
       const title = await capability.generate(req.payload, ticketId)
       if (!title) return Response.json({ error: 'Generation unavailable' }, { status: 502 })

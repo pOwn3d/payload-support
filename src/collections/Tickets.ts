@@ -7,6 +7,7 @@ import type {
   Field,
   Where,
 } from 'payload'
+import { Forbidden } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import type { SupportCapabilities } from '../types'
 import { escapeHtml, emailWrapper, emailParagraph, emailButton } from '../utils/emailTemplate'
@@ -16,7 +17,7 @@ import { readSupportSettings } from '../utils/readSettings'
 import { createTicketStatusEmail } from '../hooks/ticketStatusEmail'
 import { createAssignSlaDeadlines, createCheckSlaOnResolve, createPauseSlaOnHold } from '../hooks/checkSLA'
 import { createApplyAutomationRules } from '../hooks/automationRules'
-import { isTeamScopingEnabled, resolveAgentTeamIds } from '../utils/teamAccess'
+import { agentCanSeeTicket, agentTicketWhere } from '../utils/teamAccess'
 import { generateTicketSynthesis } from '../utils/generateTicketSynthesis'
 import { dbFind, dbCreate, dbDelete } from '../utils/db'
 
@@ -523,6 +524,11 @@ function createDispatchWebhookOnTicket(slugs: CollectionSlugs): CollectionAfterC
 
 function createCascadeDelete(slugs: CollectionSlugs): CollectionBeforeDeleteHook {
   return async ({ id, req }) => {
+    // On delete-by-id, Payload runs this hook BEFORE it applies a filtered
+    // `delete` access, so the scope is checked again before touching children.
+    if (req.user?.collection === slugs.users && !(await agentCanSeeTicket(req.payload, slugs, req.user.id, id))) {
+      throw new Forbidden(req.t)
+    }
     const collections = [slugs.ticketMessages, slugs.ticketActivityLog, slugs.timeEntries, slugs.satisfactionSurveys, slugs.replyDrafts]
     for (const slug of collections) {
       // `req` must be forwarded: it carries the ambient transaction. Without
@@ -969,15 +975,8 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       },
       read: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
-          if (!isTeamScopingEnabled()) return true
           // Team scoping (opt-in): agents see their teams' tickets + team-less ones.
-          const teamIds = await resolveAgentTeamIds(req.payload, slugs, req.user.id)
-          return {
-            or: [
-              { team: { in: teamIds.length > 0 ? teamIds : [-1] } },
-              { team: { exists: false } },
-            ],
-          } as Where
+          return (await agentTicketWhere(req.payload, slugs, req.user.id)) ?? true
         }
         if (req.user?.collection === slugs.supportClients) {
           // Owner OR collaborator (via ticket-collaborators table).
@@ -1010,14 +1009,19 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
         }
         return false
       },
-      update: ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
+      update: async ({ req }) => {
+        if (req.user?.collection === slugs.users) {
+          return (await agentTicketWhere(req.payload, slugs, req.user.id)) ?? true
+        }
         if (req.user?.collection === slugs.supportClients) {
           return { client: { equals: req.user.id } }
         }
         return false
       },
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentTicketWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     timestamps: true,
   }

@@ -6,6 +6,7 @@ import { readSupportSettings } from '../utils/readSettings'
 import { randomBytes } from 'crypto'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { dbFindByID, dbFind, dbCreate, dbUpdate, dbCount } from '../utils/db'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -88,6 +89,9 @@ export function createInviteCollaboratorEndpoint(slugs: CollectionSlugs, store?:
           req.user.collection === slugs.supportClients && ownerId === req.user.id
         if (!isAdmin && !isOwner) {
           return Response.json({ error: 'Forbidden' }, { status: 403 })
+        }
+        if (isAdmin && !(await agentCanSeeTicket(payload, slugs, req.user.id, ticketId))) {
+          return Response.json({ error: 'Ticket introuvable' }, { status: 404 })
         }
 
         // Anti-abuse: cap invite volume per user (in-memory, fail-closed).

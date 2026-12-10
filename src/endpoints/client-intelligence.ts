@@ -4,6 +4,7 @@ import { requireAdmin, handleAuthError } from '../utils/auth'
 import { readSupportSettings, type SupportSettings } from '../utils/readSettings'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { resolveOllamaBaseUrl } from '../utils/aiProvider'
+import { agentCanSeeClientHistory } from '../utils/teamAccess'
 
 async function getClient(aiSettings: SupportSettings['ai']) {
   const moduleName = '@anthropic-ai/sdk'
@@ -40,6 +41,9 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       const url = new URL(req.url || '', 'http://localhost')
       const clientId = url.searchParams.get('clientId')
       if (!clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
+      if (!(await agentCanSeeClientHistory(payload, slugs, req.user.id, clientId))) {
+        return Response.json({ error: 'Client not found' }, { status: 404 })
+      }
 
       // Check cache
       const existing = await payload.find({
@@ -78,6 +82,9 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       const body = await req.json?.() || {}
       const clientId = body.clientId
       if (!clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
+      if (!(await agentCanSeeClientHistory(payload, slugs, req.user.id, clientId))) {
+        return Response.json({ error: 'Client not found' }, { status: 404 })
+      }
 
       // Find existing to update
       const existing = await payload.find({

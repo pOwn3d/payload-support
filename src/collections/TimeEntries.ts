@@ -1,6 +1,7 @@
 import type { CollectionConfig, CollectionAfterChangeHook, CollectionAfterDeleteHook, PayloadRequest } from 'payload'
 import type { Payload } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -141,9 +142,18 @@ export function createTimeEntriesCollection(slugs: CollectionSlugs): CollectionC
     },
     access: {
       create: ({ req }) => req.user?.collection === slugs.users,
-      read: ({ req }) => req.user?.collection === slugs.users,
-      update: ({ req }) => req.user?.collection === slugs.users,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      read: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+      },
+      update: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+      },
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     timestamps: true,
   }

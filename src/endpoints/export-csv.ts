@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
+import { agentTicketWhere } from '../utils/teamAccess'
 
 /**
  * GET /api/support/export-csv
@@ -22,8 +23,11 @@ export function createExportCsvEndpoint(slugs: CollectionSlugs): Endpoint {
         let hasMore = true
         const allDocs: Array<Record<string, unknown>> = []
 
+        const scope = await agentTicketWhere(payload, slugs, req.user.id)
+
         while (hasMore) {
           const batch = await dbFind(payload, slugs.tickets, {
+            where: scope,
             limit: PAGE_SIZE,
             page,
             depth: 1,

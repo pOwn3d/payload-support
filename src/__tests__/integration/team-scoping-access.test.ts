@@ -1,0 +1,356 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import type { Endpoint, Payload } from 'payload'
+import { buildTestPayload } from './buildTestPayload'
+import { resolveSlugs } from '../../utils/slugs'
+import { createSearchEndpoint } from '../../endpoints/search'
+import { createExportCsvEndpoint } from '../../endpoints/export-csv'
+import { createBillingEndpoint } from '../../endpoints/billing'
+import { createInvoiceEndpoint } from '../../endpoints/invoice'
+import { createSlaCheckEndpoint } from '../../endpoints/sla-check'
+import { createEscalateEndpoint } from '../../endpoints/escalate'
+import { createTicketSynthesisEndpoint } from '../../endpoints/ticket-synthesis'
+import { createAiAgentEndpoint } from '../../endpoints/ai-agent'
+import { createTicketTitleEndpoint } from '../../endpoints/capabilities'
+import { createClientIntelligenceEndpoint } from '../../endpoints/client-intelligence'
+import { createTransferTicketEndpoint } from '../../endpoints/transfer-ticket'
+import { createInviteCollaboratorEndpoint } from '../../endpoints/invite-collaborator'
+import { createSplitTicketEndpoint } from '../../endpoints/split-ticket'
+import { createMergeTicketsEndpoint } from '../../endpoints/merge-tickets'
+import { createAdminChatGetEndpoint } from '../../endpoints/admin-chat'
+import { createAdminChatStreamEndpoint } from '../../endpoints/admin-chat-stream'
+
+const PW = 'test-pw-12345'
+const slugs = resolveSlugs()
+const TERM = 'zebracorn'
+
+type Id = number | string
+type Row = Record<string, unknown> & { id: Id }
+
+let payload: Payload
+let previousScoping: string | undefined
+let agentA: Row
+let agentB: Row
+let lonely: Row
+let teamA: Row
+let clientA: Row
+let clientB: Row
+const tickets = {} as Record<'a' | 'b' | 'none', Row>
+const messages = {} as Record<'a' | 'b' | 'none', Row>
+
+const create = async (collection: string, data: Record<string, unknown>): Promise<Row> =>
+  (await payload.create({ collection: collection as never, data: data as never, overrideAccess: true })) as unknown as Row
+
+const asUser = (user: Row) => ({ ...user, collection: 'users' })
+
+/** Reads a collection through its access rules, as the REST and GraphQL APIs do. */
+const readAs = async (user: Row, collection: string): Promise<Row[]> =>
+  (await payload.find({
+    collection: collection as never,
+    overrideAccess: false,
+    user: asUser(user) as never,
+    limit: 200,
+    depth: 0,
+  })).docs as unknown as Row[]
+
+const ticketsOf = (rows: Row[], field = 'ticket') => rows.map((r) => String(r[field] ?? '')).sort()
+const ids = (...keys: Array<'a' | 'b' | 'none'>) => keys.map((k) => String(tickets[k].id)).sort()
+
+const call = (
+  endpoint: Endpoint,
+  user: Row,
+  options: { query?: string; body?: unknown; id?: Id; signal?: AbortSignal } = {},
+): Promise<Response> =>
+  endpoint.handler({
+    payload,
+    user: asUser(user),
+    url: `https://acme.tld/api${endpoint.path}${options.query ?? ''}`,
+    json: async () => options.body ?? {},
+    routeParams: options.id === undefined ? {} : { id: String(options.id) },
+    headers: new Headers(),
+    signal: options.signal,
+  } as never) as Promise<Response>
+
+beforeAll(async () => {
+  previousScoping = process.env.SUPPORT_TEAM_SCOPING
+  process.env.SUPPORT_TEAM_SCOPING = '1'
+  payload = await buildTestPayload({ features: { chat: true, pendingEmails: true } })
+
+  agentA = await create('users', { email: 'scope-a@example.com', password: PW })
+  agentB = await create('users', { email: 'scope-b@example.com', password: PW })
+  lonely = await create('users', { email: 'scope-lonely@example.com', password: PW })
+  teamA = await create('support-teams', { name: 'Scope A', members: [agentA.id] })
+  const teamB = await create('support-teams', { name: 'Scope B', members: [agentB.id] })
+  const client = (name: string) =>
+    create('support-clients', { email: `${name}@example.com`, password: PW, firstName: name, lastName: 'L', company: name })
+  clientA = await client('scope-client-a')
+  clientB = await client('scope-client-b')
+
+  const owners = { a: [clientA, teamA.id], b: [clientB, teamB.id], none: [clientA, undefined] } as const
+  for (const key of ['a', 'b', 'none'] as const) {
+    const [owner, team] = owners[key]
+    tickets[key] = await create('tickets', {
+      subject: `${TERM} subject ${key}`,
+      client: (owner as Row).id,
+      status: 'open',
+      priority: 'normal',
+      billable: true,
+      chatSession: `session-${key}`,
+      slaResolutionDue: new Date(Date.now() - 3_600_000).toISOString(),
+      ...(team ? { team } : {}),
+    })
+    messages[key] = await create('ticket-messages', {
+      ticket: tickets[key].id,
+      body: `${TERM} message ${key}`,
+      authorType: 'client',
+      authorClient: (owner as Row).id,
+      skipNotification: true,
+    })
+    await create('time-entries', { ticket: tickets[key].id, duration: 10, description: `work ${key}`, date: new Date().toISOString() })
+    await create('ticket-activity-log', { ticket: tickets[key].id, action: 'note', detail: `log ${key}`, actorType: 'system' })
+    await create('satisfaction-surveys', { source: 'ticket', ticket: tickets[key].id, client: (owner as Row).id, rating: 4 })
+    await create('ticket-feedback', { ticket: tickets[key].id, client: (owner as Row).id, rating: 4, submittedFrom: 'portal' })
+    await create('notification-queue', { ticket: tickets[key].id, client: (owner as Row).id, title: `queued ${key}` })
+    // Not linked to the ticket by id, only by the chat session of that ticket.
+    await create('chat-messages', { session: `session-${key}`, client: (owner as Row).id, senderType: 'client', message: `chat ${key}` })
+    await create('email-logs', { status: 'success', subject: `log ${key}`, ticketNumber: tickets[key].ticketNumber })
+    await create('pending-emails', {
+      senderEmail: 'sender@example.com',
+      subject: `pending ${key}`,
+      body: 'x',
+      status: 'processed',
+      processedTicket: tickets[key].id,
+    })
+  }
+  await create('chat-messages', { session: 'session-free', client: clientA.id, senderType: 'client', message: 'chat free' })
+  await create('client-summaries', { client: clientA.id, summary: 'summary a', generatedAt: new Date().toISOString() })
+  await create('client-summaries', { client: clientB.id, summary: 'summary b', generatedAt: new Date().toISOString() })
+}, 120_000)
+
+afterAll(() => {
+  if (previousScoping === undefined) delete process.env.SUPPORT_TEAM_SCOPING
+  else process.env.SUPPORT_TEAM_SCOPING = previousScoping
+})
+
+describe('message access follows team scoping', () => {
+  it('shows an agent the messages of their teams and of team-less tickets', async () => {
+    expect(ticketsOf(await readAs(agentA, 'ticket-messages'))).toEqual(ids('a', 'none'))
+    expect(ticketsOf(await readAs(agentB, 'ticket-messages'))).toEqual(ids('b', 'none'))
+  })
+
+  it('limits an agent without a team to team-less tickets', async () => {
+    expect(ticketsOf(await readAs(lonely, 'ticket-messages'))).toEqual(ids('none'))
+  })
+
+  it('shows no message at all to an agent without a team when every ticket has one', async () => {
+    await payload.update({ collection: 'tickets', id: tickets.none.id, data: { team: teamA.id } as never, overrideAccess: true })
+    try {
+      expect(await readAs(lonely, 'ticket-messages')).toEqual([])
+    } finally {
+      await payload.update({ collection: 'tickets', id: tickets.none.id, data: { team: null } as never, overrideAccess: true })
+    }
+  })
+})
+
+describe('ticket-linked collections follow team scoping', () => {
+  it.each([
+    ['time-entries', 'ticket'],
+    ['ticket-activity-log', 'ticket'],
+    ['satisfaction-surveys', 'ticket'],
+    ['ticket-feedback', 'ticket'],
+    ['notification-queue', 'ticket'],
+    ['pending-emails', 'processedTicket'],
+  ])('%s', async (collection, field) => {
+    const seen = new Set(ticketsOf(await readAs(agentA, collection), field))
+    expect([...seen].sort()).toEqual(ids('a', 'none'))
+  })
+
+  it('email-logs', async () => {
+    const subjects = (await readAs(agentA, 'email-logs')).map((r) => r.subject)
+    expect(subjects).toContain('log a')
+    expect(subjects).not.toContain('log b')
+  })
+
+  it('chat-messages, including sessions attached to a ticket', async () => {
+    const texts = (await readAs(agentA, 'chat-messages')).map((r) => r.message).sort()
+    expect(texts).toEqual(['chat a', 'chat free', 'chat none'])
+  })
+
+  it('client-summaries', async () => {
+    expect((await readAs(agentA, 'client-summaries')).map((r) => r.summary)).toEqual(['summary a'])
+    expect((await readAs(agentB, 'client-summaries')).map((r) => r.summary)).toEqual(['summary b'])
+  })
+})
+
+describe('plugin endpoints follow team scoping', () => {
+  const search = async (user: Row) =>
+    (await (await call(createSearchEndpoint(slugs), user, { query: `?q=${TERM}` })).json()) as {
+      tickets: Array<{ id: Id }>
+      messages: Array<{ ticketId: Id }>
+    }
+
+  it('search returns no ticket or message outside the agent scope', async () => {
+    const result = await search(agentA)
+    expect(result.tickets.map((t) => String(t.id)).sort()).toEqual(ids('a', 'none'))
+    expect(result.messages.map((m) => String(m.ticketId)).sort()).toEqual(ids('a', 'none'))
+  })
+
+  const period = () => `?from=2000-01-01&to=2999-01-01`
+
+  it.each([
+    ['export-csv', () => createExportCsvEndpoint(slugs), () => ''],
+    ['billing', () => createBillingEndpoint(slugs), period],
+    ['invoice', () => createInvoiceEndpoint(slugs), period],
+    ['sla-check', () => createSlaCheckEndpoint(slugs), () => ''],
+  ])('%s lists only visible tickets', async (_name, endpoint, query) => {
+    const response = await call(endpoint(), agentA, { query: query() })
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(text).toContain(`${TERM} subject a`)
+    expect(text).toContain(`${TERM} subject none`)
+    expect(text).not.toContain(`${TERM} subject b`)
+  })
+
+  it('answers "not found" on ticket actions outside the agent scope', async () => {
+    const hidden = tickets.b.id
+    const generate = async () => 'generated'
+    const responses = await Promise.all([
+      call(createEscalateEndpoint(slugs), agentA, { id: hidden }),
+      call(createTicketSynthesisEndpoint(slugs, { generate } as never), agentA, { query: `?ticketId=${hidden}` }),
+      call(createTicketTitleEndpoint(slugs, { generate }), agentA, { query: `?ticketId=${hidden}` }),
+      call(createAiAgentEndpoint(slugs), agentA, { body: { ticketId: hidden } }),
+      call(createTransferTicketEndpoint(slugs), agentA, { id: hidden, body: { email: 'out@example.com' } }),
+      call(createInviteCollaboratorEndpoint(slugs), agentA, { id: hidden, body: { email: 'out@example.com' } }),
+      call(createSplitTicketEndpoint(slugs), agentA, { body: { messageId: messages.b.id } }),
+      call(createMergeTicketsEndpoint(slugs), agentA, { body: { sourceTicketId: hidden, targetTicketId: tickets.a.id } }),
+      call(createMergeTicketsEndpoint(slugs), agentA, { body: { sourceTicketId: tickets.a.id, targetTicketId: hidden } }),
+      call(createClientIntelligenceEndpoint(slugs)[0], agentA, { query: `?clientId=${clientB.id}` }),
+      call(createClientIntelligenceEndpoint(slugs)[1], agentA, { body: { clientId: clientB.id } }),
+    ])
+    expect(responses.map((r) => r.status)).toEqual(responses.map(() => 404))
+  })
+
+  it('keeps those actions available on a visible ticket', async () => {
+    const escalated = await call(createEscalateEndpoint(slugs), agentB, { id: tickets.b.id })
+    expect(escalated.status).toBe(200)
+    const summary = await call(createClientIntelligenceEndpoint(slugs)[0], agentB, { query: `?clientId=${clientB.id}` })
+    expect(summary.status).toBe(200)
+  })
+
+  it('keeps the team on a ticket split from a team ticket', async () => {
+    const response = await call(createSplitTicketEndpoint(slugs), agentA, { body: { messageId: messages.a.id } })
+    const { ticketId } = (await response.json()) as { ticketId: Id }
+    const split = (await payload.findByID({ collection: 'tickets', id: ticketId as number, depth: 0, overrideAccess: true })) as unknown as Row
+    expect(String(split.team)).toBe(String(teamA.id))
+  })
+
+  it('serves only visible chat sessions', async () => {
+    const endpoint = createAdminChatGetEndpoint(slugs)
+    const list = await (await call(endpoint, agentA)).text()
+    expect(list).toContain('chat a')
+    expect(list).not.toContain('chat b')
+    const session = await (await call(endpoint, agentA, { query: '?session=session-b' })).json()
+    expect(session.messages).toEqual([])
+  })
+
+  it('streams only visible chat sessions', async () => {
+    const abort = new AbortController()
+    const response = await call(createAdminChatStreamEndpoint(slugs), agentA, { signal: abort.signal })
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+    while (!received.includes('"type":"sessions"')) {
+      const { value, done } = await reader.read()
+      if (done) break
+      received += decoder.decode(value)
+    }
+    abort.abort()
+    expect(received).toContain('chat a')
+    expect(received).not.toContain('chat b')
+  }, 20_000)
+})
+
+describe('chat session stream', () => {
+  it('pushes new messages of visible sessions only', async () => {
+    const open = async (session: string) => {
+      const abort = new AbortController()
+      const response = await call(createAdminChatStreamEndpoint(slugs), agentA, { query: `?session=${session}`, signal: abort.signal })
+      return { abort, reader: response.body!.getReader() }
+    }
+    const hidden = await open('session-b')
+    const visible = await open('session-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await create('chat-messages', { session: 'session-b', client: clientB.id, senderType: 'client', message: 'later b' })
+    await create('chat-messages', { session: 'session-a', client: clientA.id, senderType: 'client', message: 'later a' })
+
+    const readUntil = async (reader: ReadableStreamDefaultReader<Uint8Array>, marker: string) => {
+      let received = ''
+      while (!received.includes(marker)) {
+        const { value, done } = await reader.read()
+        if (done) break
+        received += new TextDecoder().decode(value)
+      }
+      return received
+    }
+    expect(await readUntil(visible.reader, 'later a')).toContain('later a')
+    // Both streams poll on the same period: by now the hidden one has polled too.
+    hidden.abort.abort()
+    visible.abort.abort()
+    expect(await readUntil(hidden.reader, 'later b')).not.toContain('later b')
+  }, 20_000)
+})
+
+describe('writes outside the scope are refused', () => {
+  it('applies to reading by id, updating and deleting', async () => {
+    const options = { id: messages.b.id as number, overrideAccess: false, user: asUser(agentA) as never }
+    await expect(payload.findByID({ collection: 'ticket-messages', ...options })).rejects.toThrow()
+    await expect(payload.update({ collection: 'ticket-messages', data: {}, ...options })).rejects.toThrow()
+    await expect(payload.delete({ collection: 'ticket-messages', ...options })).rejects.toThrow()
+    const ticketOptions = { id: tickets.b.id as number, overrideAccess: false, user: asUser(agentA) as never }
+    await expect(payload.update({ collection: 'tickets', data: {}, ...ticketOptions })).rejects.toThrow()
+    await expect(payload.delete({ collection: 'tickets', ...ticketOptions })).rejects.toThrow()
+    // A refused delete leaves the ticket and everything attached to it in place.
+    const left = await payload.count({ collection: 'ticket-messages', where: { ticket: { equals: tickets.b.id } }, overrideAccess: true })
+    expect(left.totalDocs).toBe(1)
+  })
+
+  it.each([
+    ['time-entries', 'description', 'work b'],
+    ['ticket-activity-log', 'detail', 'log b'],
+    ['satisfaction-surveys', 'ticket', 'b'],
+    ['ticket-feedback', 'ticket', 'b'],
+    ['notification-queue', 'title', 'queued b'],
+    ['pending-emails', 'subject', 'pending b'],
+    ['email-logs', 'subject', 'log b'],
+    ['chat-messages', 'message', 'chat b'],
+    ['client-summaries', 'summary', 'summary b'],
+  ])('%s cannot be deleted from outside the scope', async (collection, field, value) => {
+    const where = { [field]: { equals: field === 'ticket' ? tickets.b.id : value } }
+    const find = async () =>
+      (await payload.find({ collection: collection as never, where, depth: 0, overrideAccess: true })).docs as unknown as Row[]
+    const [hidden] = await find()
+    await expect(
+      payload.delete({ collection: collection as never, id: hidden.id as number, overrideAccess: false, user: asUser(agentA) as never }),
+    ).rejects.toThrow()
+    expect(await find()).toHaveLength(1)
+  })
+})
+
+describe('team scoping disabled', () => {
+  beforeAll(() => {
+    delete process.env.SUPPORT_TEAM_SCOPING
+  })
+  afterAll(() => {
+    process.env.SUPPORT_TEAM_SCOPING = '1'
+  })
+
+  it('keeps every agent able to read every message', async () => {
+    const seen = new Set(ticketsOf(await readAs(lonely, 'ticket-messages')))
+    for (const id of ids('a', 'b', 'none')) expect(seen).toContain(id)
+  })
+
+  it('keeps the search unfiltered', async () => {
+    const response = await call(createSearchEndpoint(slugs), lonely, { query: `?q=${TERM}%20message%20b` })
+    const result = (await response.json()) as { messages: Array<{ ticketId: Id }> }
+    expect(result.messages.map((m) => String(m.ticketId))).toContain(String(tickets.b.id))
+  })
+})

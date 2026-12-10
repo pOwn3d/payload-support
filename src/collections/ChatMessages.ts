@@ -2,6 +2,7 @@ import { APIError } from 'payload'
 import type { CollectionBeforeChangeHook, CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { dbFind } from '../utils/db'
+import { agentChatWhere } from '../utils/teamAccess'
 
 /**
  * Cross-tenant write guard for support-clients.
@@ -68,8 +69,10 @@ export function createChatMessagesCollection(slugs: CollectionSlugs): Collection
       defaultColumns: ['session', 'senderType', 'message', 'createdAt'],
     },
     access: {
-      read: ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
+      read: async ({ req }) => {
+        if (req.user?.collection === slugs.users) {
+          return (await agentChatWhere(req.payload, slugs, req.user.id)) ?? true
+        }
         if (req.user?.collection === slugs.supportClients) {
           return { client: { equals: req.user.id } }
         }
@@ -79,8 +82,14 @@ export function createChatMessagesCollection(slugs: CollectionSlugs): Collection
       // a user of any other auth collection of the host app satisfied `!!req.user`.
       create: ({ req }) =>
         req.user?.collection === slugs.users || req.user?.collection === slugs.supportClients,
-      update: ({ req }) => req.user?.collection === slugs.users,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      update: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentChatWhere(req.payload, slugs, req.user.id)) ?? true
+      },
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentChatWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     fields: [
       {
