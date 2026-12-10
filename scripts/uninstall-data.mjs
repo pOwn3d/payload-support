@@ -33,6 +33,7 @@ const ORDERED_SLUGS = [
   'ticket-activity-log',
   'ticket-messages',
   'time-entries',
+  'support-reply-drafts',
   // 2. The tickets themselves.
   'tickets',
   // 3. Rows pointing at a client, or at nothing.
@@ -53,6 +54,8 @@ const ORDERED_SLUGS = [
   'email-logs',
   'support-counters',
   'support-rate-limits',
+  'support-mcp-keys',
+  'support-mcp-audit-logs',
   // 4. The portal accounts.
   'support-clients',
 ]

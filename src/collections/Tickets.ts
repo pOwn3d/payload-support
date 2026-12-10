@@ -523,7 +523,7 @@ function createDispatchWebhookOnTicket(slugs: CollectionSlugs): CollectionAfterC
 
 function createCascadeDelete(slugs: CollectionSlugs): CollectionBeforeDeleteHook {
   return async ({ id, req }) => {
-    const collections = [slugs.ticketMessages, slugs.ticketActivityLog, slugs.timeEntries, slugs.satisfactionSurveys]
+    const collections = [slugs.ticketMessages, slugs.ticketActivityLog, slugs.timeEntries, slugs.satisfactionSurveys, slugs.replyDrafts]
     for (const slug of collections) {
       // `req` must be forwarded: it carries the ambient transaction. Without
       // it these cascades open their own connection and, on SQLite, deadlock

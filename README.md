@@ -8,7 +8,7 @@
 
 ## About
 
-`supportPlugin()` turns a Payload 3 admin into a helpdesk: it injects 14 to 25 collections
+`supportPlugin()` turns a Payload 3 admin into a helpdesk: it injects 14 to 28 collections
 (depending on the feature flags), 13 admin views and around 60 REST endpoints covering the whole
 ticket lifecycle — intake, assignment, SLA, replies by email or live chat, resolution, CSAT and
 billing. It is aimed at agencies and product teams who already run Payload and do not want to pay
@@ -30,6 +30,7 @@ Built and maintained by [ConsilioWEB](https://consilioweb.fr/services/developpem
 - [Configuration](#configuration)
 - [Database and updates](#database-and-updates)
 - [Deployment adapters](#deployment-adapters)
+- [MCP access (local AI assistant)](#mcp-access-local-ai-assistant)
 - [API Endpoints](#api-endpoints)
 - [Webhooks](#webhooks)
 - [Collections](#collections)
@@ -72,6 +73,8 @@ Built and maintained by [ConsilioWEB](https://consilioweb.fr/services/developpem
 - **Reporting** — dashboard KPIs, CSAT and NPS, email statistics, CSV export.
 - **Notifications** — admin notifications, Web Push (VAPID), and daily/weekly digest emails.
 - **Webhooks** — HMAC-SHA256 signed outbound deliveries on ticket events.
+- **MCP access** (opt-in) — a local AI assistant can search and read tickets and save reply drafts,
+  never send. See [MCP access](#mcp-access-local-ai-assistant).
 - **i18n** — French and English catalogs across the admin views, selectable per user.
 
 ## Installation
@@ -226,7 +229,7 @@ plugin upgrades do not update it. Diff it against
 |---|---|---|---|
 | `features` | `SupportFeatures` | see below | Build-time feature flags — decide which collections, endpoints and views exist. |
 | `rateLimitStore` | `RateLimitStore \| 'payload'` | in-memory | Shared storage for the endpoint rate limits. `'payload'` adds the `support-rate-limits` collection. |
-| `retention` | `{ authLogsDays?, emailLogsDays?, cron?, queue? } \| false` | **not set — no task is registered** | Opt-in automatic purge of the two journals, run as a Payload Jobs task. Pass `{}` to accept the defaults (`180` / `365` days, `0 30 3 * * *`, queue `default`). `0` on either value disables that journal's purge. Left unset, or `false`, registers nothing. See [Personal data, retention and uninstall](#personal-data-retention-and-uninstall). |
+| `retention` | `{ authLogsDays?, emailLogsDays?, mcpAuditLogsDays?, cron?, queue? } \| false` | **not set — no task is registered** | Opt-in automatic purge of the journals, run as a Payload Jobs task. Pass `{}` to accept the defaults (`180` / `365` days, `180` for the MCP audit log, `0 30 3 * * *`, queue `default`). `0` on any of these periods disables that journal's purge. Left unset, or `false`, registers nothing. See [Personal data, retention and uninstall](#personal-data-retention-and-uninstall). |
 | `ticketNumber` | `{ prefix?, padding? }` | `{ prefix: 'TK-', padding: 4 }` | Sequential ticket-number formatting, backed by an atomic counter. |
 | `capabilities` | `SupportCapabilities` | — | Host adapters for SMS, inbound email, digests, AI titles/summaries, detailed billing, volunteering, thread cleanup and project suggestions. See [Deployment adapters](#deployment-adapters). |
 | `basePath` | `string` | `'/support'` | Prefix of the admin view routes (`/admin<basePath>/inbox`, …). The conversation-import view is the exception: it is registered at the fixed `/admin/import-conversation`. |
@@ -256,7 +259,7 @@ do not configure them and wonder why nothing changes:
 ### Build-time feature flags
 
 `supportPlugin({ features })` accepts `SupportFeatures`. Every flag defaults to `true` except
-`roundRobin` and `customStatuses`; `autoCloseDays` defaults to `7`.
+`roundRobin`, `customStatuses` and `mcp`; `autoCloseDays` defaults to `7`.
 
 | Flag | Default | Turning it off removes |
 |---|---|---|
@@ -284,6 +287,7 @@ do not configure them and wonder why nothing changes:
 | `roundRobin` | `false` | *(off by default)* `/support/round-robin-config` |
 | `canned`, `externalMessages`, `clientHistory`, `activityLog` | `true` | Nothing at build time — they exist as runtime flags (below) and only hide UI sections. |
 | `commandPalette`, `knowledgeBase` | `true` | Nothing — no code reads either flag, at build time or at runtime. |
+| `mcp` | `false` | *(off by default)* `support-mcp-keys`, `support-mcp-audit-logs`, `support-reply-drafts`, `/support/mcp` |
 
 ### Build-time vs runtime feature flags
 
@@ -291,7 +295,7 @@ Two distinct things share the word "features", and they act at different moments
 
 | | `supportPlugin({ features })` | Runtime flags (Settings view) |
 |---|---|---|
-| Type | `SupportFeatures` (28 keys) | `TicketingFeatures` (16 keys) |
+| Type | `SupportFeatures` (29 keys) | `TicketingFeatures` (16 keys) |
 | Decides | which collections and endpoints **exist** | which UI sections are **shown**, plus round-robin and auto-close |
 | Changed by | editing `payload.config.ts` + redeploy | an admin, in the ticketing settings view |
 | Stored in | code | the `features` block of the `support-settings` preference row |
@@ -402,6 +406,7 @@ schema change like any other: generate a migration and run it, in the same deplo
 | `features.chat` | `chat-messages` |
 | `features.pendingEmails` | `pending-emails` |
 | `features.ai` | `client-summaries` |
+| `features.mcp` (off by default) | `support-mcp-keys`, `support-mcp-audit-logs`, `support-reply-drafts` |
 
 Turning a flag **off** does not drop the table; the collection simply stops being registered, and
 its rows become unreachable through Payload while still occupying the database. Drop it explicitly
@@ -446,6 +451,75 @@ supportPlugin({
 | `volunteering` | `boolean` | Adds pro-bono tracking and its estimated value. |
 | `threadCleanup` | `{ clean }` | Best-effort cleanup of noisy messages after an inbound client reply. |
 | `projectSuggestions` | `{ suggest }` | Registers `POST /api/support/suggest-projects`. |
+
+## MCP access (local AI assistant)
+
+With `features.mcp`, an assistant that speaks the Model Context Protocol (Claude Code, Claude
+Desktop…) can work on your tickets from your own machine. It **reads and drafts; it never sends**.
+
+| Tool | Does |
+|---|---|
+| `ticket_search` | Search the subjects and ticket numbers, filter by status and priority. |
+| `ticket_get` | Read one ticket, by id or ticket number. |
+| `ticket_messages_list` | Read the exchange. Internal notes, deleted messages and replies not yet sent are left out. |
+| `ticket_reply_draft` | Save a draft in `support-reply-drafts`. No email, no ticket message, no status change, no webhook. |
+
+`support-mcp` is a small local process (stdio, no dependency) that forwards each tool call to
+`POST /api/support/mcp` of your application. It has no database access.
+
+### Setup
+
+1. Switch it on, then generate and run a migration (three new collections):
+
+   ```ts
+   supportPlugin({ features: { mcp: true } })
+   ```
+
+2. Generate a token on your machine: `openssl rand -hex 32`.
+3. In the admin panel, open **MCP access keys** and create a key with that token, **signed in as the
+   agent the assistant will act as**. Only the hash is stored. Deleting the key revokes it.
+   A key has no expiry: it stays valid until the key or its owner's account is deleted, and locking
+   the account does not suspend it.
+4. Register the server in your MCP client, from a configuration file that is **not** committed:
+
+   ```json
+   {
+     "mcpServers": {
+       "payload-support": {
+         "command": "node",
+         "args": ["/path/to/your-app/node_modules/@consilioweb/payload-support/scripts/mcp-server.mjs"],
+         "env": {
+           "SUPPORT_MCP_URL": "http://localhost:3000/api",
+           "SUPPORT_MCP_TOKEN": "<the token from step 2>"
+         }
+       }
+     }
+   }
+   ```
+
+   `SUPPORT_MCP_URL` is the API base URL. It must be `https://`, except on `localhost`.
+
+Drafts show up under **Reply drafts** in the admin panel, visible to the agent whose key wrote them.
+Review the text, then paste it into the ticket reply box.
+
+### What it can and cannot do
+
+- Ticket reads and draft writes run with `overrideAccess: false` as the key owner, so your access
+  rules apply. With `SUPPORT_TEAM_SCOPING`, the agent gets their teams' tickets plus the team-less
+  ones; without it, every ticket, as in the admin panel.
+- The token is **not** a Payload API key: the rest of the REST and GraphQL API ignores it.
+- 60 calls per minute per agent, across their keys (`rateLimitStore: 'payload'` shares the counter
+  between instances).
+- Every authenticated call is journalled in `support-mcp-audit-logs`: agent, key, tool, ticket
+  reference, date, outcome. No message, draft or search text.
+- Responses are built from a fixed list of fields: no client email or phone, billing, CRM note or
+  attachment. Message bodies are passed on as written, including anything a client typed into them.
+
+**Before you switch it on:** what the assistant reads goes to the model provider behind your MCP
+client. That is a transfer of personal data you are responsible for. Ticket content is also
+untrusted input: the server labels it as data, but only your MCP client can stop a model from
+obeying text found in a ticket. Keep tool approval on, especially if the same session has tools that
+can send or publish.
 
 ## API Endpoints
 
@@ -557,6 +631,7 @@ await fetch('/api/support/ai-agent', {
 | `POST` | `/support/suggest-projects` | staff | `capabilities.projectSuggestions` | Deployment-specific project suggestions. |
 | `POST` | `/support/ticket-title` | staff | `capabilities.aiTitles` | Generate a short display title for one ticket. |
 | `POST` | `/support/generate-missing-titles` | staff | `capabilities.aiTitles` | Backfill the missing display titles. |
+| `POST` | `/support/mcp` | `x-support-mcp-token` header | `mcp` | Backend of the [MCP server](#mcp-access-local-ai-assistant): read tickets, save reply drafts. |
 
 ## Webhooks
 
@@ -597,10 +672,11 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 
 "Staff" is `userCollectionSlug` (default `users`), "client" is a `support-clients` user.
 
-`collectionSlugs` accepts 19 keys: `tickets`, `ticketMessages`, `supportClients`, `timeEntries`,
+`collectionSlugs` accepts 22 keys: `tickets`, `ticketMessages`, `supportClients`, `timeEntries`,
 `cannedResponses`, `ticketActivityLog`, `satisfactionSurveys`, `knowledgeBase`, `chatMessages`,
 `pendingEmails`, `emailLogs`, `authLogs`, `webhookEndpoints`, `slaPolicies`, `macros`,
-`ticketStatuses`, `ticketFeedback`, `rateLimits` and `counters`. Three caveats:
+`ticketStatuses`, `ticketFeedback`, `rateLimits`, `counters`, `mcpKeys`, `mcpAuditLogs` and
+`replyDrafts`. Three caveats:
 
 - **`media` has no key, and it is the blocking one.** The internal `CollectionSlugs` type carries a
   `media` slug (default `media`) and uses it as the `relationTo` of the attachment fields on
@@ -642,6 +718,9 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 | `ticket-statuses` | `customStatuses` | Configurable statuses | authenticated | staff |
 | `client-summaries` | `ai` | Cached client-intelligence summaries | staff | staff. **Fixed slug**, and its access rules compare against the literal `users` collection, so a renamed staff collection loses access to it. |
 | `support-rate-limits` | `rateLimitStore: 'payload'` | Shared rate-limit counters | nobody | internal only |
+| `support-mcp-keys` | `mcp` | MCP access keys (hash only) | staff | an agent creates keys for themselves; no update; staff delete (revoke) |
+| `support-mcp-audit-logs` | `mcp` | MCP call journal | staff | the MCP endpoint only; removed by the scheduled `retention` purge only, never purged without it |
+| `support-reply-drafts` | `mcp` | Reply drafts, never sent | the author | staff, on a ticket they can read; the author updates and deletes |
 
 ## Package Exports
 
@@ -680,6 +759,8 @@ than force the install.
 
 ## Security
 
+- **MCP access** is off by default, uses its own token that the rest of the API ignores, and has no
+  send path. See [MCP access](#mcp-access-local-ai-assistant).
 - **Cross-client isolation** — reads on `tickets`, `ticket-messages` and `ticket-activity-log` are
   constrained to the ticket ids a client owns or collaborates on, resolved server-side and failing
   closed on an empty set. Client writes are validated against that same set.
@@ -749,7 +830,7 @@ of it. This section is what you need to fill in your record of processing activi
 
 ### What the plugin stores
 
-It registers **up to 25 collections** (14 always, 11 behind a feature flag — see
+It registers **up to 28 collections** (14 always, 14 behind a feature flag — see
 [Options that change the schema](#options-that-change-the-schema)). The ones holding personal data:
 
 | Collection | Personal data it holds |
@@ -768,6 +849,8 @@ It registers **up to 25 collections** (14 always, 11 behind a feature flag — s
 | `push-subscriptions` | Agent browser endpoints and user agent |
 | `time-entries` | Which agent spent how long on what |
 | `notification-queue` | Pending notifications addressed to a client |
+| `support-mcp-audit-logs` | Agent id and email, tool, ticket reference, date |
+| `support-reply-drafts` | Draft text, which may quote the client; deleted with the ticket |
 
 Two things live **outside** those collections:
 
@@ -780,22 +863,25 @@ Two things live **outside** those collections:
 
 ### Retention
 
-Only the two journals are purged automatically. Everything else lives as long as the ticket it
+Only the journals are purged automatically. Everything else lives as long as the ticket it
 belongs to, and is deleted when the client account is.
 
 | Data | Default | How to change it |
 |---|---|---|
 | `auth-logs` | **180 days** | `retention.authLogsDays`. CNIL guidance accepts six months for connection logs; do not shorten it "to be safe" — these are the records you investigate an intrusion with. |
 | `email-logs` | **365 days** | `retention.emailLogsDays` |
+| `support-mcp-audit-logs` (`features.mcp`) | **180 days** | `retention.mcpAuditLogsDays` |
 | Everything else | Until the ticket or the account is deleted | `POST /support/delete-account` |
 
 **The purge is opt-in: nothing is registered until you pass `retention`.** Pass `retention: {}` to
-accept the defaults, or override any of the four keys. Once enabled it runs as a Payload Jobs task
+accept the defaults, or override any of the five keys. Once enabled it runs as a Payload Jobs task
 (`support-purge-logs`), by default daily at 03:30, so it survives a serverless deploy and does not
 run N times in parallel behind N instances. It refuses a retention of `0` — that value disables the
 journal's purge. The manual, admin-only
 `DELETE /api/support/purge-logs?collection=auth-logs&days=0` still wipes a journal entirely; that
-one is a deliberate one-off action, never a schedule.
+one is a deliberate one-off action, never a schedule. It accepts `auth-logs` and `email-logs` only:
+`support-mcp-audit-logs` is removed by the scheduled task alone, so without `retention` it is not
+purged.
 
 Why opt-in, when a retention policy nobody enables is exactly how the manual purge endpoint ended
 up never being called: declaring the task **enables Payload's job queue**, which adds the
@@ -804,11 +890,11 @@ had. A support plugin should not impose a schema change on every install, and de
 would buy nothing anyway, since the task only fires when you also run a job runner. If you enable
 it, generate a migration for those two. If you would rather not, leave `retention` unset and call
 the purge endpoint from your own cron — the retention periods below still describe what you should
-be deleting.
+be deleting. The MCP audit log is the exception: that endpoint does not reach it.
 
 Payload's job runner has to be running for the task to fire — `jobs.autoRun` in your config, or a
 cron hitting `/api/payload-jobs/run`. If you do not run it, nothing is purged and the endpoint is
-your only lever.
+your only lever (the MCP audit log then keeps growing).
 
 ### Cookies and trackers
 

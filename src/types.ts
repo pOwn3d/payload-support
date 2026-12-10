@@ -62,6 +62,11 @@ export interface SupportFeatures {
   pendingEmails?: boolean
   /** Authentication audit logs */
   authLogs?: boolean
+  /**
+   * Local MCP access: read tickets and save reply drafts, never send.
+   * Opt-in (default `false`): it adds three collections.
+   */
+  mcp?: boolean
 }
 
 // ─── AI provider ─────────────────────────────────────────
@@ -153,21 +158,22 @@ export interface SupportPluginConfig {
   rateLimitStore?: RateLimitStore | 'payload'
 
   /**
-   * Automatic retention of the two journals the plugin writes.
+   * Automatic retention of the journals the plugin writes.
    *
    * The plugin registers a daily Payload Jobs task that deletes rows older
    * than the configured number of days. Set a value to 0 to keep that journal
    * forever (the manual `DELETE /api/support/purge-logs` endpoint stays
-   * available either way).
+   * available either way, for `auth-logs` and `email-logs`).
    *
-   * Defaults: auth-logs 180 days, email-logs 365 days, cron `0 30 3 * * *`.
+   * Defaults: auth-logs 180 days, email-logs 365 days, MCP audit log 180 days, cron `0 30 3 * * *`.
    *
    * `false` registers no task at all. That is the ONLY value that changes the
    * schema footprint: registering a task turns Payload's job queue on, which
    * adds the `payload-jobs` collection and the `payload-jobs-stats` global to
    * an app that had no jobs — two tables you would have to migrate. Pass
    * `false` if you would rather purge from your own cron, calling
-   * `DELETE /api/support/purge-logs`.
+   * `DELETE /api/support/purge-logs`. That endpoint does not reach the MCP
+   * audit log, which only this task purges.
    */
   retention?: RetentionConfig | false
 
@@ -227,6 +233,9 @@ export interface SupportPluginConfig {
     ticketFeedback?: string
     rateLimits?: string
     counters?: string
+    mcpKeys?: string
+    mcpAuditLogs?: string
+    replyDrafts?: string
   }
 
   /** Admin notification collection slug (default: 'admin-notifications') */
@@ -362,4 +371,5 @@ export const DEFAULT_FEATURES: Required<SupportFeatures> = {
   knowledgeBase: true,
   pendingEmails: true,
   authLogs: true,
+  mcp: false,
 }

@@ -3,6 +3,7 @@ import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import sharp from 'sharp'
 import { supportPlugin } from '../../plugin'
+import type { SupportPluginConfig } from '../../types'
 
 /**
  * Boots a real Payload instance backed by an in-memory SQLite database, with the
@@ -28,7 +29,8 @@ const Media: CollectionConfig = {
 
 let cached: Promise<Payload> | null = null
 
-export function buildTestPayload(): Promise<Payload> {
+/** `overrides` only applies to the first call of a test file (one instance per worker). */
+export function buildTestPayload(overrides: SupportPluginConfig = {}): Promise<Payload> {
   if (cached) return cached
   process.env.PAYLOAD_SECRET = process.env.PAYLOAD_SECRET || 'test-secret-payload-support-integration'
   cached = (async () => {
@@ -39,12 +41,16 @@ export function buildTestPayload(): Promise<Payload> {
       collections: [Users, Media],
       plugins: [
         supportPlugin({
-          features: { chat: false, pendingEmails: false },
+          ...overrides,
+          features: { chat: false, pendingEmails: false, ...overrides.features },
           skipViews: true,
         }),
       ],
       sharp,
       telemetry: false,
+      // Outside production Payload spawns a detached `generate:types` process on
+      // init; it outlives the test run and piles up.
+      typescript: { autoGenerate: false },
     })
     return getPayload({ config })
   })()

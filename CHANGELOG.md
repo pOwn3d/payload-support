@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Nothing changes unless you set `features: { mcp: true }`. Turning it on adds three collections:
+generate and run a migration.
+
+### Added
+
+- **MCP access for a local AI assistant** (`features.mcp`, off by default): `support-mcp` (stdio)
+  exposes `ticket_search`, `ticket_get`, `ticket_messages_list` and `ticket_reply_draft` through
+  `POST /api/support/mcp`. It reads and saves drafts, and has no send path.
+- Collections `support-mcp-keys` (hashed, revocable tokens that the rest of the API ignores),
+  `support-mcp-audit-logs` (no content) and `support-reply-drafts`.
+- `retention.mcpAuditLogsDays` (default 180). The MCP audit log is purged by the scheduled task
+  only: `DELETE /support/purge-logs` does not accept it, and without `retention` it is never purged.
+
 ## [6.0.5] - 2026-09-29
 
 Documentation release. No code change: nothing to migrate.

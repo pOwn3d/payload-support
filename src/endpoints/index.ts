@@ -62,6 +62,7 @@ import { createEscalateEndpoint } from './escalate'
 import { createTicketFeedbackEndpoint } from './ticket-feedback'
 import { createTransferTicketEndpoint } from './transfer-ticket'
 import { createInviteCollaboratorEndpoint } from './invite-collaborator'
+import { createMcpEndpoint } from './mcp'
 
 // Re-export all individual endpoint creators
 export { createAiEndpoint } from './ai'
@@ -116,6 +117,7 @@ export { createEscalateEndpoint } from './escalate'
 export { createTicketFeedbackEndpoint } from './ticket-feedback'
 export { createTransferTicketEndpoint } from './transfer-ticket'
 export { createInviteCollaboratorEndpoint } from './invite-collaborator'
+export { createMcpEndpoint } from './mcp'
 
 export interface SupportEndpointOptions {
   oauth?: OAuthGoogleOptions
@@ -204,6 +206,8 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
   if (!f || f.pendingEmails !== false) endpoints.push(createPendingEmailsProcessEndpoint(slugs))
   if (!f || f.scheduledReplies !== false) endpoints.push(createProcessScheduledEndpoint(slugs))
   if (!f || f.snooze !== false) endpoints.push(createProcessSnoozeEndpoint(slugs))
+  // Opt-in, unlike the flags above: no flags at all means no MCP access.
+  if (f?.mcp) endpoints.push(createMcpEndpoint(slugs, rateLimitStore))
   endpoints.push(createProcessDigestsEndpoint(slugs))
   endpoints.push(createChannelsWebhookEndpoint(slugs))
   endpoints.push(createVapidKeyEndpoint())
