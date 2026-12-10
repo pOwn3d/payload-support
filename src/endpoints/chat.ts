@@ -49,7 +49,7 @@ export function createChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
         return new Response(JSON.stringify({ messages: messages.docs, session }), {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'private, max-age=300, stale-while-revalidate=600',
+            'Cache-Control': 'no-store',
           },
         })
       } catch (error) {

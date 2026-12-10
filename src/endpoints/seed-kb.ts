@@ -68,7 +68,7 @@ const KB_ARTICLES = [
     title: 'Comment fonctionne la connexion Google (SSO) ?',
     slug: 'connexion-google-sso',
     category: 'account',
-    body: 'Vous pouvez vous connecter avec votre compte Google. Sur la page de connexion, cliquez sur "Se connecter avec Google". Si c\'est votre première connexion, un compte sera automatiquement créé.',
+    body: 'Vous pouvez vous connecter avec votre compte Google. Sur la page de connexion, cliquez sur "Se connecter avec Google". Utilisez l\'adresse de votre compte support ; si vous n\'en avez pas encore, contactez le support.',
   },
   {
     title: 'Que signifient les différents statuts de ticket ?',

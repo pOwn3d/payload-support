@@ -18,6 +18,7 @@ import { createSplitTicketEndpoint } from '../../endpoints/split-ticket'
 import { createMergeTicketsEndpoint } from '../../endpoints/merge-tickets'
 import { createAdminChatGetEndpoint } from '../../endpoints/admin-chat'
 import { createAdminChatStreamEndpoint } from '../../endpoints/admin-chat-stream'
+import { createMarkReadEndpoint } from '../../endpoints/mark-read'
 import { MAX_BOUND_VALUES, MAX_CLIENT_IDS, agentChatWhere, agentClientSummaryWhere, agentTicketNumberWhere } from '../../utils/teamAccess'
 
 const PW = 'test-pw-12345'
@@ -559,5 +560,14 @@ describe('team scoping disabled', () => {
     const { ticketId } = (await response.json()) as { ticketId: Id }
     const split = (await payload.findByID({ collection: 'tickets', id: ticketId as number, depth: 0, overrideAccess: true })) as unknown as Row
     expect(split.team ?? null).toBeNull()
+  })
+})
+
+describe('team scoping of the read marker', () => {
+  it('lets an agent mark only the tickets in their scope', async () => {
+    const endpoint = createMarkReadEndpoint(slugs)
+
+    expect((await call(endpoint, agentA, { body: { ticketId: tickets.b.id } })).status).toBe(404)
+    expect((await call(endpoint, agentA, { body: { ticketId: tickets.a.id } })).status).toBe(200)
   })
 })

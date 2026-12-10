@@ -135,6 +135,8 @@ export default defineConfig([
       'src/utils/features.ts',
       'src/utils/readSettings.ts',
       'src/utils/db.ts',
+      'src/utils/ticketTags.ts',
+      'src/utils/channelRecipients.ts',
       '!src/**/*.d.ts',
     ],
     loader: {

@@ -104,11 +104,12 @@
   "packageManager": "pnpm@11.25.0",
   "peerDependencies": {
     "@payloadcms/next": "^3.79.1",
+    "@payloadcms/richtext-lexical": "^3.79.1",
     "next": "^15.2.9 || ^16.0.0",
     "payload": "^3.79.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@payloadcms/richtext-lexical": "^3.79.1"
+    "@anthropic-ai/sdk": ">=0.30.0 <2"
   },
   "engines": {
     "node": ">=20.9.0"
@@ -118,6 +119,7 @@
     "provenance": true
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@payloadcms/db-sqlite": "3.94.2",
     "@payloadcms/graphql": "3.94.2",
@@ -149,6 +151,9 @@
   },
   "peerDependenciesMeta": {
     "@payloadcms/richtext-lexical": {
+      "optional": true
+    },
+    "@anthropic-ai/sdk": {
       "optional": true
     }
   }

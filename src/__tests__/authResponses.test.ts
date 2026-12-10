@@ -35,6 +35,8 @@ function oauthCallbackReq(args: {
     headers: new Headers(args.cookie ? { cookie: args.cookie } : {}),
     json: async () => args.body,
     payload: {
+      // The signing key a real instance derives from its configured secret.
+      secret: 'derived-test-signing-key',
       collections: {
         [slugs.supportClients]: {
           config: { auth: { tokenExpiration: 7200 }, fields: [] },

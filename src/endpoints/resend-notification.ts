@@ -5,6 +5,7 @@ import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rat
 import { escapeHtml } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFindByID } from '../utils/db'
+import { isChannelAddress } from '../utils/channelRecipients'
 
 
 /**
@@ -65,6 +66,12 @@ export function createResendNotificationEndpoint(slugs: CollectionSlugs, store?:
         const client = typeof ticket.client === 'object' ? ticket.client : null
         if (!client?.email) {
           return Response.json({ error: 'Client sans email' }, { status: 400 })
+        }
+        if (isChannelAddress(client.email)) {
+          return Response.json(
+            { error: 'Non envoyé : ce contact vient d’un canal et n’a pas de boîte e-mail.' },
+            { status: 422 },
+          )
         }
 
         const settings = await readSupportSettings(payload)

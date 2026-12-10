@@ -1,22 +1,12 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
-import { readSupportSettings, type SupportSettings } from '../utils/readSettings'
+import { DEFAULT_AI_MODEL, readSupportSettings, type SupportSettings } from '../utils/readSettings'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
-import { resolveOllamaBaseUrl } from '../utils/aiProvider'
-
-async function getClient(aiSettings: SupportSettings['ai']) {
-  const moduleName = '@anthropic-ai/sdk'
-  const { default: Anthropic } = await import(moduleName)
-  if (aiSettings.provider === 'ollama') {
-    const baseURL = resolveOllamaBaseUrl()
-    return new Anthropic({ apiKey: 'ollama', baseURL })
-  }
-  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-}
+import { aiUnavailableResponse, createAiClient } from '../utils/aiProvider'
 
 function getModel(aiSettings: SupportSettings['ai']): string {
-  return aiSettings.model || 'claude-haiku-4-5-20251001'
+  return aiSettings.model || DEFAULT_AI_MODEL
 }
 
 type AiAction = 'sentiment' | 'synthesis' | 'suggest_reply' | 'rewrite'
@@ -49,7 +39,7 @@ export function createAiEndpoint(slugs: CollectionSlugs, store?: RateLimitStore)
         }
         const { action } = body as { action: AiAction }
 
-        const anthropic = await getClient(aiSettings)
+        const anthropic = await createAiClient(payload, settings)
         const model = getModel(aiSettings)
 
         if (action === 'sentiment') {
@@ -212,6 +202,8 @@ ${text}`
       } catch (error) {
         const authResponse = handleAuthError(error)
         if (authResponse) return authResponse
+        const unavailable = aiUnavailableResponse(error)
+        if (unavailable) return unavailable
         console.error('[support/ai] Error:', error)
         return Response.json({ error: 'Internal server error' }, { status: 500 })
       }

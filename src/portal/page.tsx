@@ -56,12 +56,6 @@ export default function SupportPage() {
                   <path fillRule="evenodd" d="M3 10a.75.75 0 01.75-.75h10.638L10.23 5.29a.75.75 0 111.04-1.08l5.5 5.25a.75.75 0 010 1.08l-5.5 5.25a.75.75 0 11-1.04-1.08l4.158-3.96H3.75A.75.75 0 013 10z" clipRule="evenodd" />
                 </svg>
               </Link>
-              <Link
-                href="/support/register"
-                className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-8 py-3.5 text-base font-medium text-slate-700 shadow-sm transition-[color,background-color,border-color,box-shadow,transform] motion-reduce:transition-none hover:bg-slate-50 hover:shadow-md active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-              >
-                Créer un compte
-              </Link>
             </div>
           </div>
         </section>
@@ -132,17 +126,11 @@ export default function SupportPage() {
               Pas encore de compte ?
             </h2>
             <p className="mx-auto mb-8 max-w-xl text-base text-slate-500 dark:text-slate-400">
-              Créez votre compte en quelques secondes pour acceder à votre espace support, ou envoyez un email a{' '}
+              Écrivez-nous à{' '}
               <strong className="font-medium text-slate-700 dark:text-slate-300">{supportEmail}</strong>{' '}
-              pour une creation automatique.
+              pour obtenir un accès à l&apos;espace support.
             </p>
             <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
-              <Link
-                href="/support/register"
-                className="inline-flex items-center rounded-xl bg-blue-600 px-8 py-3.5 text-base font-medium text-white shadow-lg shadow-blue-600/25 transition-[color,background-color,border-color,box-shadow,transform] motion-reduce:transition-none hover:bg-blue-700 hover:shadow-xl active:scale-[0.98]"
-              >
-                Créer un compte
-              </Link>
               <a
                 href={`mailto:${supportEmail}`}
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-8 py-3.5 text-base font-medium text-slate-700 shadow-sm transition-[color,background-color,border-color,box-shadow,transform] motion-reduce:transition-none hover:bg-slate-50 hover:shadow-md active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"

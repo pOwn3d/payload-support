@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Google sign-in no longer creates accounts by default.** An account is created only when
+  `allowedEmailDomains` lists the address's domain; with the option unset or empty, none is.
+  Existing accounts sign in as before. If you relied on open sign-up, list your domains.
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three

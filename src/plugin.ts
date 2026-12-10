@@ -36,6 +36,8 @@ import {
 import { PayloadRateLimitStore } from './utils/rateLimiter'
 import { DEFAULT_RETENTION, PURGE_LOGS_TASK_SLUG, runScheduledPurge } from './utils/retention'
 import { SUPPORT_STAFF_SLUG_CONFIG_KEY } from './utils/readSettings'
+import { SUPPORT_AI_CONFIG_KEY } from './utils/aiProvider'
+import { withoutChannelRecipients } from './utils/channelRecipients'
 
 function viewConfig(component: string, path: string): AdminViewConfig {
   return { Component: component, path: path as `/${string}` }
@@ -55,7 +57,7 @@ function viewConfig(component: string, path: string): AdminViewConfig {
  *   plugins: [
  *     supportPlugin({
  *       features: { ai: true, timeTracking: true, sla: true },
- *       ai: { provider: 'anthropic', model: 'claude-haiku-4-5-20251001' },
+ *       ai: { provider: 'anthropic' },
  *       locale: 'fr',
  *     }),
  *   ],
@@ -230,6 +232,7 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     return {
       ...incomingConfig,
       jobs,
+      email: withoutChannelRecipients(incomingConfig.email),
       // Publish the resolved staff collection so the server-side readers share
       // ONE source of truth with the writers. `requireAdmin` compares against
       // `slugs.users`; the `payload-preferences` reads used to scope themselves
@@ -240,6 +243,7 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
       custom: {
         ...incomingConfig.custom,
         [SUPPORT_STAFF_SLUG_CONFIG_KEY]: slugs.users,
+        [SUPPORT_AI_CONFIG_KEY]: features.ai !== false,
       },
       collections: config?.skipCollections
         ? existingCollections

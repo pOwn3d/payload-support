@@ -19,6 +19,8 @@ import { createAssignSlaDeadlines, createCheckSlaOnResolve, createPauseSlaOnHold
 import { createApplyAutomationRules } from '../hooks/automationRules'
 import { agentCanSeeTicket, agentTicketWhere } from '../utils/teamAccess'
 import { generateTicketSynthesis } from '../utils/generateTicketSynthesis'
+import { isAiEnabled } from '../utils/aiProvider'
+import { TICKET_TAGS } from '../utils/ticketTags'
 import { dbFind, dbCreate, dbDelete } from '../utils/db'
 
 // ─── Hooks ───────────────────────────────────────────────
@@ -248,6 +250,9 @@ function createTrackAiSummaryOnResolve(
       return doc
     }
 
+    // `features.ai: false` also stops the automatic synthesis, host generator included.
+    if (!isAiEnabled(req.payload, await readSupportSettings(req.payload))) return doc
+
     // Just resolved: trigger generation if not already cached.
     // Fire-and-forget so the admin UI doesn't block on the LLM call.
     if (!wasResolved && isResolved && !doc.aiSummary) {
@@ -286,7 +291,8 @@ function createGenerateTitleOnCreate(
   return ({ doc, operation, req }) => {
     if (operation === 'create' && doc?.id && !doc.displayTitle) {
       setImmediate(() => {
-        generator.generate(req.payload, doc.id)
+        readSupportSettings(req.payload)
+          .then((settings) => (isAiEnabled(req.payload, settings) ? generator.generate(req.payload, doc.id) : null))
           .catch((err) => console.error('[support] Background title generation failed:', err))
       })
     }
@@ -909,18 +915,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       },
       {
         name: 'tags', type: 'select', hasMany: true, label: 'Tags',
-        options: [
-          { label: 'Urgent client', value: 'urgent-client' },
-          { label: 'Facturable', value: 'facturable' },
-          { label: 'Bug critique', value: 'bug-critique' },
-          { label: 'En attente info', value: 'attente-info' },
-          { label: 'Evolution', value: 'evolution' },
-          { label: 'Maintenance', value: 'maintenance' },
-          { label: 'Design', value: 'design' },
-          { label: 'SEO', value: 'seo' },
-          { label: 'SMS', value: 'sms' },
-          { label: 'WhatsApp', value: 'whatsapp' },
-        ],
+        options: [...TICKET_TAGS],
         admin: { position: 'sidebar' },
       },
       { name: 'relatedTickets', type: 'relationship', relationTo: slugs.tickets, hasMany: true, label: 'Tickets lies', admin: { position: 'sidebar' } },

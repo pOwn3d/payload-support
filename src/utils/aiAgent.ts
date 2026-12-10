@@ -1,8 +1,8 @@
 import type { Payload } from 'payload'
 import type { CollectionSlugs } from './slugs'
-import { readSupportSettings, type SupportSettings } from './readSettings'
+import { DEFAULT_AI_MODEL, readSupportSettings } from './readSettings'
 import { dbFind, dbFindByID, dbCreate, dbUpdate } from './db'
-import { resolveOllamaBaseUrl } from './aiProvider'
+import { createAiClient } from './aiProvider'
 
 export interface AgentDecision {
   action: 'reply' | 'escalate'
@@ -59,14 +59,6 @@ export async function applyAgentDecision(
 
 // ─── LLM decision (runtime only — not unit-tested) ───────────────────
 
-function getClient(aiSettings: SupportSettings['ai']) {
-  const Anthropic = require('@anthropic-ai/sdk').default
-  if (aiSettings.provider === 'ollama') {
-    return new Anthropic({ apiKey: 'ollama', baseURL: resolveOllamaBaseUrl() })
-  }
-  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-}
-
 function stripHtml(s: string): string {
   return (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 }
@@ -100,6 +92,8 @@ export async function runAiAgent(
 ): Promise<AgentResult> {
   const settings = await readSupportSettings(payload)
   const threshold = opts?.confidenceThreshold ?? 0.7
+  // Refuse before anything is written: without a usable provider there is no decision to apply.
+  const client = await createAiClient(payload, settings)
 
   const ticket = await dbFindByID(payload, slugs.tickets, { id: ticketId, depth: 0, overrideAccess: true })
   const messages = await dbFind(payload, slugs.ticketMessages, { where: { ticket: { equals: ticketId } }, sort: 'createdAt', limit: 50, depth: 0, overrideAccess: true })
@@ -125,13 +119,12 @@ ${kbText || '(vide)'}`
 
   let decision: AgentDecision
   try {
-    const client = getClient(settings.ai)
     const resp = await client.messages.create({
-      model: settings.ai.model || 'claude-haiku-4-5-20251001',
+      model: settings.ai.model || DEFAULT_AI_MODEL,
       max_tokens: 1024,
       messages: [{ role: 'user', content: prompt }],
     })
-    const text = resp?.content?.[0]?.text || ''
+    const text = resp.content[0]?.type === 'text' ? resp.content[0].text : ''
     decision = parseDecision(text)
   } catch (err) {
     console.error('[support] AI agent decision failed:', err)

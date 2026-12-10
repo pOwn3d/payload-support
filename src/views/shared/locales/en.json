@@ -556,6 +556,9 @@
     "addTag": "Add a tag",
     "removeTag": "Remove tag {{tag}}",
     "addTagBtn": "+ Tag",
+    "tagError": "The tags were not saved.",
+    "notSent": "Not sent",
+    "notSentTitle": "This contact comes from a channel and has no mailbox",
     "billing": {
       "title": "Billing",
       "type": "Type",
@@ -634,6 +637,7 @@
     "aiDescription": "Configure the AI provider and enable/disable each feature independently. AI features require the flag to be active.",
     "aiProvider": "Provider",
     "aiProviderDesc": "AI service used for analysis",
+    "aiProviderUnsupported": "Not supported, no AI call is made",
     "aiApiKey": "API Key",
     "aiApiKeyDesc": "Provider secret key (not stored in plain text)",
     "aiModel": "Model",

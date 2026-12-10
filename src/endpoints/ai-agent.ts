@@ -4,6 +4,7 @@ import { requireAdmin, handleAuthError } from '../utils/auth'
 import { runAiAgent } from '../utils/aiAgent'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { agentCanSeeTicket } from '../utils/teamAccess'
+import { aiUnavailableResponse } from '../utils/aiProvider'
 
 /**
  * POST /api/support/ai-agent   body: { ticketId, confidenceThreshold? }
@@ -37,6 +38,8 @@ export function createAiAgentEndpoint(slugs: CollectionSlugs, store?: RateLimitS
       } catch (error) {
         const authResponse = handleAuthError(error)
         if (authResponse) return authResponse
+        const unavailable = aiUnavailableResponse(error)
+        if (unavailable) return unavailable
         console.error('[ai-agent] Error:', error)
         return Response.json({ error: 'Erreur interne' }, { status: 500 })
       }

@@ -64,8 +64,7 @@ Built and maintained by [ConsilioWEB](https://consilioweb.fr/services/developpem
   gateway through the same SDK pointed at your own `OLLAMA_API_URL`.
 - **Omnichannel** — inbound and outbound email with open tracking, live chat (SSE in the portal
   widget, polling in the shipped agent console; the portal widget stays hidden until
-  `NEXT_PUBLIC_ENABLE_CHAT_WIDGET=true`), and a normalized inbound webhook for WhatsApp /
-  Messenger.
+  `NEXT_PUBLIC_ENABLE_CHAT_WIDGET=true`), and an inbound-only webhook for your own channel adapter.
 - **Client portal** — password login, email 2FA, Google OAuth, ticket list and detail, FAQ, profile,
   GDPR data export and account deletion. Shipped as a template you copy (see below).
 - **Time tracking and billing** — timer and manual entries, a per-ticket rollup, a time dashboard,
@@ -108,9 +107,9 @@ widget used are inlined as SVG in `src/views/shared/icons.tsx` and `src/portal/i
 Lucide's ISC licence. Nothing to install; if your app already uses `lucide-react` for its own UI,
 it is unaffected.
 
-**AI runtime dependency** — the AI features load `@anthropic-ai/sdk` through a runtime
-`require`/dynamic `import` and it is marked `external` at build time. It is intentionally not a
-dependency of this package, so install it yourself if you use `features.ai`, the chatbot, the
+**AI runtime dependency** — the AI features load `@anthropic-ai/sdk` with a dynamic `import()` and
+it is marked `external` at build time. It is an *optional* peer dependency, so install it yourself if
+you use `features.ai`, the chatbot, the
 autonomous agent, ticket synthesis, client intelligence or the AI conversation import:
 
 ```bash
@@ -176,7 +175,7 @@ src/app/
     ├── layout.tsx          ← src/portal/layout.tsx      (root layout of the group)
     └── support/
         ├── page.tsx        ← src/portal/page.tsx        → /support
-        ├── login/ register/ forgot-password/ reset-password/
+        ├── login/ forgot-password/ reset-password/
         └── (auth)/         ← src/portal/auth/           (route group: no URL segment)
             ├── layout.tsx  (auth guard + header + chatbot and chat widgets)
             ├── dashboard/ faq/ profile/
@@ -194,7 +193,7 @@ mv support/auth 'support/(auth)'
 mv 'support/(auth)/tickets/detail' 'support/(auth)/tickets/[id]'
 ```
 
-That yields `/support`, `/support/login`, `/support/register`, `/support/forgot-password`,
+That yields `/support`, `/support/login`, `/support/forgot-password`,
 `/support/reset-password` and, behind the auth layout, `/support/dashboard`, `/support/faq`,
 `/support/profile`, `/support/tickets/new` and `/support/tickets/<id>` — exactly the paths the
 plugin's notification emails and the portal's own links point to, so the renames are
@@ -234,7 +233,7 @@ plugin upgrades do not update it. Diff it against
 | `capabilities` | `SupportCapabilities` | — | Host adapters for SMS, inbound email, digests, AI titles/summaries, detailed billing, volunteering, thread cleanup and project suggestions. See [Deployment adapters](#deployment-adapters). |
 | `basePath` | `string` | `'/support'` | Prefix of the admin view routes (`/admin<basePath>/inbox`, …). The conversation-import view is the exception: it is registered at the fixed `/admin/import-conversation`. |
 | `userCollectionSlug` | `string` | `'users'` | The staff/agent auth collection. |
-| `allowedEmailDomains` | `string[]` | — | Restricts Google OAuth **auto-registration** to these domains. Existing accounts are unaffected. |
+| `allowedEmailDomains` | `string[]` | — | Domains for which Google sign-in may **create** an account. Unset or empty: it creates none. Existing accounts sign in either way. |
 | `collectionSlugs` | `object` | see [Collections](#collections) | Per-collection slug overrides. |
 | `notificationSlug` | `string` | `'admin-notifications'` | Collection the plugin writes admin notifications to. |
 | `conversationComponent` | `string` | `'@consilioweb/payload-support/components/TicketConversation'` | Import path of the conversation UI field rendered on a ticket. |
@@ -251,7 +250,7 @@ do not configure them and wonder why nothing changes:
 
 | Option | What actually decides | Where to set it |
 |---|---|---|
-| `ai` (`AIProviderConfig`) | `settings.ai.provider` / `settings.ai.model` | Admin → Support → Settings, or `POST /api/support/settings`. Defaults to `anthropic` / `claude-haiku-4-5-20251001`. |
+| `ai` (`AIProviderConfig`) | `settings.ai.provider` / `settings.ai.model` | Admin → Support → Settings, or `POST /api/support/settings`. Defaults to `anthropic` / `claude-haiku-4-5`. |
 | `email` (`EmailConfig`) | `settings.email.*`, falling back to `SUPPORT_EMAIL` / `SUPPORT_REPLY_TO` | Same settings view, or the environment. |
 | `locale` | The per-user preference | `GET`/`POST /api/support/user-prefs` (defaults to `fr`). |
 | `navGroup` | — | Nowhere: each collection hard-codes its own `admin.group`. 20 sit under `Support`, three under `Gestion` (`canned-responses`, `ticket-activity-log`, `time-entries`), and `support-counters` / `support-rate-limits` declare none — they are `hidden` anyway. |
@@ -337,8 +336,6 @@ Two flags are projections, deliberately not stored twice: `features.autoClose` m
 | `SUPPORT_TEAM_SCOPING` | optional | `1` or `true` to scope agents to their own team's tickets, their messages and most records attached to them (team-less tickets stay shared). Not every collection, action or aggregate is scoped: use it to organise work between trusted staff, not to isolate them from each other. |
 | `SUPPORT_WEBHOOK_SECRET` | for machine imports | Expected value of the `x-webhook-secret` header on `POST /api/support/import-conversation`. |
 | `CHANNELS_WEBHOOK_SECRET` | for social channels | Expected value of the `x-channel-secret` header on `POST /api/support/channels/webhook`. |
-| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_ID` | for WhatsApp replies | Outbound WhatsApp credentials. |
-| `MESSENGER_PAGE_TOKEN` | for Messenger replies | Outbound Messenger page token. |
 | `CONTACT_EMAIL` | optional | Address treated as "the admin" when importing an existing email conversation. |
 | `NEXT_PUBLIC_ENABLE_CHAT_WIDGET` | to show the portal chat widget | `'true'` mounts the floating live-chat widget in the portal `(auth)` layout. Anything else — including leaving it unset — makes `ChatWidget` return `null`, so `features.chat: true` on its own displays nothing to clients. |
 | `NEXT_PUBLIC_SUPPORT_PHONE` | for the portal ticket page | Support phone number shown on the portal ticket detail page. Set it: the fallback is the placeholder `01 23 45 67 89`. |
@@ -548,6 +545,7 @@ to stay enabled for the endpoint to be registered.
 | `POST` | `/support/import-conversation` | staff, or `x-webhook-secret` | — | Import an existing email thread as a ticket. |
 | `GET`/`POST` | `/support/typing` | authenticated | `collisionDetection` | Typing indicator. |
 | `GET`/`POST` | `/support/presence` | staff | `collisionDetection` | Who is looking at this ticket. |
+| `POST` | `/support/mark-read` | staff | — | Records that staff read a ticket, without changing its `updatedAt`. |
 | `GET`/`POST` | `/support/signature` | staff | `signatures` | Per-agent email signature. |
 | `GET`/`POST` | `/support/user-prefs` | staff | — | Per-user locale and signature. |
 
@@ -557,7 +555,7 @@ to stay enabled for the endpoint to be registered.
 |---|---|---|---|
 | `POST` | `/support/login` | public, rate-limited | Portal password login. Sets an `HttpOnly` cookie; the JWT is never returned in JSON. |
 | `POST` | `/support/2fa` | public, rate-limited | Email second factor. **Both** `action: 'send'` and `action: 'verify'` require the short-lived `challenge` returned by `/support/login` (or by the Google callback) alongside `requires2FA`; without it, an anonymous caller who merely knew an address could burn the victim's send quota *or* their 5 verification attempts and lock them out of the only route that clears the 2FA gate. Every accepted `send` returns a refreshed `challenge` — keep the latest one and pass it to `verify` along with the code. |
-| `POST` | `/support/oauth/google` | public | Google sign-in, optionally restricted by `allowedEmailDomains`. |
+| `GET`/`POST` | `/support/oauth/google` | public | Google sign-in: `GET ?action=login` redirects to Google, which redirects back here (declare this URL as the redirect URI). An unknown address gets an account only if its domain is in `allowedEmailDomains`. Accounts with 2FA are sent to the password form. Needs Payload ≥ 3.94 (3.94.2 as of 7.0.0): earlier versions ignore the session cookie on the redirect back from Google, and the user lands on the login page. |
 | `GET` | `/support/email-stats` | **staff**, rate-limited | Email pipeline aggregate. Was reachable by any authenticated session before 3.0.1. |
 | `GET` | `/support/export-data` | client | GDPR data export. |
 | `POST` | `/support/delete-account` | client | GDPR right to erasure. |
@@ -626,7 +624,7 @@ await fetch('/api/support/ai-agent', {
 | `POST` | `/support/process-snooze` | `x-cron-secret` | `snooze` | Wake snoozed tickets. |
 | `POST` | `/support/process-scheduled` | `x-cron-secret` | `scheduledReplies` | Release scheduled replies. |
 | `POST` | `/support/process-digests` | `x-cron-secret` | — | Send the daily or weekly digests. |
-| `POST` | `/support/channels/webhook` | `x-channel-secret` | — | Normalized inbound WhatsApp / Messenger webhook. |
+| `POST` | `/support/channels/webhook` | `x-channel-secret` | — | Inbound-only channel webhook. Agent replies are not delivered back, no email is sent to the contact, and the ticket views show them as not sent. |
 | `POST` | `/support-webhook/inbound-email` | configured secret header | `capabilities.inboundEmail` | Inbound email, validated and bounded by the plugin. |
 | `POST` | `/support/suggest-projects` | staff | `capabilities.projectSuggestions` | Deployment-specific project suggestions. |
 | `POST` | `/support/ticket-title` | staff | `capabilities.aiTitles` | Generate a short display title for one ticket. |
@@ -749,7 +747,7 @@ import type { SupportPluginConfig, SupportFeatures } from '@consilioweb/payload-
 | `@payloadcms/next` | `^3.79.1` | `peerDependencies` |
 | Next.js | `^15.2.9 \|\| ^16.0.0` | `peerDependencies` |
 | React / React DOM | `^19.0.0` | `peerDependencies` |
-| `@anthropic-ai/sdk` | any recent version | Runtime-only, install it yourself if you use the AI features |
+| `@anthropic-ai/sdk` | `>=0.30.0 <2` (optional) | Install it yourself if you use the AI features |
 | `@payloadcms/richtext-lexical` | any 3.x | Only if you mount the portal FAQ page |
 
 Installing on Node 18, React 18, Next 14 or Payload < 3.79.1 warns, and fails outright under
@@ -946,8 +944,8 @@ development (`payload migrate:create`) and run `payload migrate` on the target, 
 database that was previously dev-pushed without reading the data-loss warning
 `@payloadcms/drizzle` prints. See [Database and updates](#database-and-updates).
 
-**`Cannot find module '@anthropic-ai/sdk'`** — install it in your app; the plugin does not bundle or
-declare it.
+**`Cannot load '@anthropic-ai/sdk'`** — install it in your app; the plugin does not bundle it. A
+Next build without it succeeds with a "Module not found" warning.
 
 **`ERR_REQUIRE_ESM` on `@consilioweb/payload-support/views`** — that subpath is ESM-only since 3.0.0.
 
@@ -960,7 +958,9 @@ were validated on SQLite.
 **Do I need an external AI service?** — no. The AI features are optional, and `provider: 'ollama'`
 points the SDK at the `OLLAMA_API_URL` you choose, so no ticket content has to leave your
 infrastructure. `provider: 'openai'` and `provider: 'custom'` are accepted by the `AIProviderConfig`
-type but not implemented: at runtime everything that is not `ollama` goes to Anthropic.
+type but not implemented: with any provider other than `anthropic` or `ollama`, no AI call is made.
+`features.ai: false`, in the plugin options or in the settings, switches every AI call off, the
+`aiTitles` and `aiSummaries` host generators included.
 
 **Is TypeScript supported?** — yes, strict, with the business types exported
 (`SupportPluginConfig`, `SupportFeatures`, `TicketData`, …). All four export subpaths ship

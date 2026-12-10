@@ -1,23 +1,13 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
-import { readSupportSettings, type SupportSettings } from '../utils/readSettings'
+import { DEFAULT_AI_MODEL, readSupportSettings, type SupportSettings } from '../utils/readSettings'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
-import { resolveOllamaBaseUrl } from '../utils/aiProvider'
+import { aiUnavailableResponse, createAiClient } from '../utils/aiProvider'
 import { agentCanSeeClientHistory } from '../utils/teamAccess'
 
-async function getClient(aiSettings: SupportSettings['ai']) {
-  const moduleName = '@anthropic-ai/sdk'
-  const { default: Anthropic } = await import(moduleName)
-  if (aiSettings.provider === 'ollama') {
-    const baseURL = resolveOllamaBaseUrl()
-    return new Anthropic({ apiKey: 'ollama', baseURL })
-  }
-  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-}
-
 function getModel(aiSettings: SupportSettings['ai']): string {
-  return aiSettings.model || 'claude-haiku-4-5-20251001'
+  return aiSettings.model || DEFAULT_AI_MODEL
 }
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
@@ -80,6 +70,8 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
     } catch (error) {
       const authResponse = handleAuthError(error)
       if (authResponse) return authResponse
+      const unavailable = aiUnavailableResponse(error)
+      if (unavailable) return unavailable
       console.error('[client-intelligence] Error:', error)
       return Response.json({ error: 'Internal server error' }, { status: 500 })
     }
@@ -113,6 +105,8 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
     } catch (error) {
       const authResponse = handleAuthError(error)
       if (authResponse) return authResponse
+      const unavailable = aiUnavailableResponse(error)
+      if (unavailable) return unavailable
       console.error('[client-intelligence] Refresh error:', error)
       return Response.json({ error: 'Internal server error' }, { status: 500 })
     }
@@ -130,7 +124,8 @@ async function generateSummary(
   slugs: CollectionSlugs,
   existingId?: number | string,
 ) {
-  const aiSettings = (await readSupportSettings(payload)).ai
+  const settings = await readSupportSettings(payload)
+  const aiSettings = settings.ai
   if (!aiSettings.enableSynthesis) {
     return Response.json({ error: 'AI synthesis disabled in settings' }, { status: 400 })
   }
@@ -228,7 +223,7 @@ Réponds en JSON strict (pas de markdown, pas de commentaires) avec cette struct
 Sois factuel. Ne dépasse pas 5 items par tableau. Réponds UNIQUEMENT avec le JSON.`
 
   // 6. Call AI
-  const anthropic = await getClient(aiSettings)
+  const anthropic = await createAiClient(payload, settings)
   const model = getModel(aiSettings)
 
   const res = await anthropic.messages.create({

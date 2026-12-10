@@ -5,6 +5,7 @@ import { dispatchWebhook } from '../utils/webhookDispatcher'
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFind, dbFindByID, dbUpdate } from '../utils/db'
 import { verifySecret } from '../utils/webhookSecurity'
+import { isChannelAddress } from '../utils/channelRecipients'
 
 /**
  * POST /api/support/process-scheduled
@@ -70,7 +71,7 @@ export function createProcessScheduledEndpoint(slugs: CollectionSlugs): Endpoint
             const client = typeof t.client === 'object' ? t.client : null
 
             // Send email notification to client (same logic as createNotifyClient hook)
-            if (client?.email && msg.authorType === 'admin' && !msg.isInternal) {
+            if (client?.email && !isChannelAddress(client.email) && msg.authorType === 'admin' && !msg.isInternal) {
               const ticketNumber = t.ticketNumber || 'TK-????'
               const subject = t.subject || 'Support'
               const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
