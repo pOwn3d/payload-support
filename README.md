@@ -693,14 +693,14 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 
 | Slug | Injected | Role | Read | Write |
 |---|---|---|---|---|
-| `tickets` | always | The tickets themselves | staff; clients see the tickets they own or collaborate on | staff; a client create keeps only `subject`, `category`, `priority`, `project` |
-| `ticket-messages` | always | Conversation, internal notes, scheduled replies | staff; clients see non-internal, already-sent messages of their tickets | staff; clients only on an accessible ticket, and may edit only their own messages |
+| `tickets` | always | The tickets themselves | staff; clients see the tickets they own or collaborate on, without billing amounts or the AI summary | staff; a client create keeps only `subject`, `category`, `priority`, `project` |
+| `ticket-messages` | always | Conversation, internal notes, scheduled replies | staff; clients see non-internal, already-sent messages of their tickets | staff; clients only on an accessible ticket; they may only edit, withdraw or mark as solution their own messages |
 | `support-clients` | always | Portal auth collection (2FA, OAuth, notification preferences) | staff; a client reads their own row | staff; a client updates their own row minus `tier`, `accountManager`, `opportunities`, `notes`, `googleId` and the 2FA internals |
 | `ticket-collaborators` | always | Extra clients invited on a ticket — source of truth for client read scope | staff and the invited client | staff only (`update` denied to everyone); the invite endpoint writes with `overrideAccess`. **Fixed slug.** |
 | `ticket-activity-log` | always | Append-only audit trail | staff; clients on their own tickets | nobody — hooks only (`create`/`update` denied) |
 | `canned-responses` | always | Quick reply templates | staff | staff |
-| `satisfaction-surveys` | always | CSAT after resolution | staff and the surveyed client | immutable once submitted |
-| `ticket-feedback` | always | Portal rating and comment | staff and the author | immutable once submitted. **Fixed slug.** |
+| `satisfaction-surveys` | always | CSAT after resolution | staff and the surveyed client | staff; the ticket owner through `/support/satisfaction`. Immutable once submitted |
+| `ticket-feedback` | always | Portal rating and comment | staff | staff; the ticket owner through `/support/tickets/:id/feedback`. Immutable once submitted. **Fixed slug.** |
 | `knowledge-base` | always | FAQ and chatbot corpus | staff; published entries publicly | staff |
 | `notification-queue` | always | Digest queue | staff | hooks only |
 | `automation-rules` | always | Event → conditions → actions | staff | staff |

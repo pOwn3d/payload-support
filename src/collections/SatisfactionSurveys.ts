@@ -88,11 +88,8 @@ export function createSatisfactionSurveysCollection(slugs: CollectionSlugs): Col
       },
     ],
     access: {
-      create: ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
-        if (req.user?.collection === slugs.supportClients) return true
-        return false
-      },
+      // Clients rate through POST /support/satisfaction, which checks the ticket.
+      create: ({ req }) => req.user?.collection === slugs.users,
       read: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
           return (await agentSurveyWhere(req, slugs)) ?? true

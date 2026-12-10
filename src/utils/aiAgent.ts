@@ -3,6 +3,7 @@ import type { CollectionSlugs } from './slugs'
 import { readSupportSettings, type SupportSettings } from './readSettings'
 import { dbFind, dbFindByID, dbCreate, dbUpdate } from './db'
 import { resolveOllamaBaseUrl } from './aiProvider'
+import { publishedMessagesWhere } from './publishedMessages'
 
 export interface AgentDecision {
   action: 'reply' | 'escalate'
@@ -102,7 +103,7 @@ export async function runAiAgent(
   const threshold = opts?.confidenceThreshold ?? 0.7
 
   const ticket = await dbFindByID(payload, slugs.tickets, { id: ticketId, depth: 0, overrideAccess: true })
-  const messages = await dbFind(payload, slugs.ticketMessages, { where: { ticket: { equals: ticketId } }, sort: 'createdAt', limit: 50, depth: 0, overrideAccess: true })
+  const messages = await dbFind(payload, slugs.ticketMessages, { where: publishedMessagesWhere(ticketId), sort: 'createdAt', limit: 50, depth: 0, overrideAccess: true })
   const kb = await dbFind(payload, slugs.knowledgeBase, { where: { published: { equals: true } }, limit: 20, depth: 0, overrideAccess: true })
 
   const conversation = messages.docs.map((m) => `${(m as { authorType?: string }).authorType}: ${(m as { body?: string }).body || ''}`).join('\n')

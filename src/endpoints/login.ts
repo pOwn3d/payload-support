@@ -55,6 +55,10 @@ export function createLoginEndpoint(slugs: CollectionSlugs, store?: RateLimitSto
         const result = await payload.login({
           collection: slugs.supportClients as any,
           data: { email, password },
+          // The response goes to the client: apply the field read rules, and
+          // do not expand relations (the account manager is a staff account).
+          overrideAccess: false,
+          depth: 0,
         })
 
         // Log successful login (fire-and-forget)

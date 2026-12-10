@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import type { Message, ClientInfo } from '../types'
 import type { RichTextEditorHandle } from '../context'
+import { plainTextToEditorHtml } from '../../RichTextEditor/plainText'
 
 export function useAI(
   messages: Message[],
@@ -75,9 +76,9 @@ export function useAI(
         const suggestion = data.reply || ''
         if (suggestion) {
           setReplyBody(suggestion)
-          setReplyHtml(suggestion.replace(/\n/g, '<br/>'))
+          setReplyHtml(plainTextToEditorHtml(suggestion))
           if (replyEditorRef.current?.setContent) {
-            replyEditorRef.current.setContent(suggestion.replace(/\n/g, '<br/>'))
+            replyEditorRef.current.setContent(plainTextToEditorHtml(suggestion))
           }
         }
       }
@@ -125,9 +126,9 @@ export function useAI(
             }
           } else {
             setReplyBody(rewritten)
-            setReplyHtml(rewritten.replace(/\n/g, '<br/>'))
+            setReplyHtml(plainTextToEditorHtml(rewritten))
             if (replyEditorRef.current?.setContent) {
-              replyEditorRef.current.setContent(rewritten.replace(/\n/g, '<br/>'))
+              replyEditorRef.current.setContent(plainTextToEditorHtml(rewritten))
             }
           }
         }

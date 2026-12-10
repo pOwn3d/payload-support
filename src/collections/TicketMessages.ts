@@ -1,4 +1,4 @@
-import type { CollectionConfig, CollectionBeforeChangeHook, CollectionAfterChangeHook, Where } from 'payload'
+import type { CollectionConfig, CollectionBeforeChangeHook, CollectionBeforeValidateHook, CollectionAfterChangeHook, Where } from 'payload'
 import { APIError } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import type { SupportCapabilities } from '../types'
@@ -46,6 +46,32 @@ function createRestrictClientTicketTarget(slugs: CollectionSlugs): CollectionBef
       throw new APIError('Ticket inaccessible.', 403)
     }
     return data
+  }
+}
+
+/** What a support-client may send. Every other field belongs to the server or the team. */
+const CLIENT_CREATABLE_MESSAGE_FIELDS = ['ticket', 'body', 'bodyHtml', 'attachments'] as const
+const CLIENT_EDITABLE_MESSAGE_FIELDS = ['body', 'bodyHtml', 'editedAt', 'deletedAt', 'isSolution'] as const
+
+function createRestrictClientMessageFields(slugs: CollectionSlugs): CollectionBeforeValidateHook {
+  return ({ data, operation, req, originalDoc }) => {
+    if (req.user?.collection !== slugs.supportClients) return data
+    const incoming = (data ?? {}) as Record<string, unknown>
+    const allowed = operation === 'create' ? CLIENT_CREATABLE_MESSAGE_FIELDS : CLIENT_EDITABLE_MESSAGE_FIELDS
+    const kept: Record<string, unknown> = {}
+    for (const field of allowed) {
+      if (incoming[field] !== undefined) kept[field] = incoming[field]
+    }
+    if (operation !== 'create') return { ...originalDoc, ...kept }
+    return {
+      ...kept,
+      authorType: 'client',
+      authorClient: req.user.id,
+      isInternal: false,
+      isSolution: false,
+      skipNotification: false,
+      scheduledSent: false,
+    }
   }
 }
 
@@ -561,6 +587,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
       ] : []),
     ],
     hooks: {
+      beforeValidate: [createRestrictClientMessageFields(slugs)],
       beforeChange: [createRestrictClientTicketTarget(slugs), createSanitizeMessageHtml(), createResolveMentions(slugs), createAssignAuthor(slugs)],
       afterChange: [
         ...(options?.capabilities?.sms ? [createSmsNotification(slugs, options.capabilities.sms)] : []),

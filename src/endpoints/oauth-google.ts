@@ -72,6 +72,14 @@ function statesMatch(issued: string | null, returned: unknown): boolean {
   return left.length === right.length && crypto.timingSafeEqual(left, right)
 }
 
+type ClientIdentity = {
+  id: number | string
+  email: string
+  firstName?: string
+  lastName?: string
+  company?: string
+}
+
 export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAuthGoogleOptions): Endpoint {
   return {
     path: '/support/oauth/google',
@@ -180,7 +188,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
             depth: 0,
             overrideAccess: true,
           })
-          let clientDoc = byGoogle.docs[0] as { id: number | string; email: string } | undefined
+          let clientDoc = byGoogle.docs[0] as ClientIdentity | undefined
 
           if (!clientDoc) {
             const byEmail = await dbFind(payload, slugs.supportClients, {
@@ -189,7 +197,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
               depth: 0,
               overrideAccess: true,
             })
-            clientDoc = byEmail.docs[0] as { id: number | string; email: string } | undefined
+            clientDoc = byEmail.docs[0] as ClientIdentity | undefined
             if (clientDoc && profile.id) {
               await dbUpdate(payload, slugs.supportClients, {
                 id: clientDoc.id,
@@ -228,7 +236,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
                 password: autoPassword,
               },
               overrideAccess: true,
-            }) as { id: number | string; email: string }
+            }) as ClientIdentity
           }
 
           // Replay the 2FA rule BEFORE minting anything.
@@ -333,7 +341,9 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
           // The state has done its job — do not leave it replayable.
           headers.append('Set-Cookie', clearedStateCookie())
 
-          return new Response(JSON.stringify({ user: clientDoc, exp }), {
+          // Named fields only: the stored document carries team-only ones.
+          const { id, email, firstName, lastName, company } = clientDoc
+          return new Response(JSON.stringify({ user: { id, email, firstName, lastName, company }, exp }), {
             status: 200,
             headers,
           })

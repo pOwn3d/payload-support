@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **A new ticket is only assigned automatically when round-robin is on.** Without it the ticket now
+  stays unassigned.
+- Portal accounts have stricter field and write rules. If you built your own portal, rate tickets
+  through the plugin endpoints (the survey is for the ticket owner) rather than the collections.
+- `/support/export-csv` quotes every cell.
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three

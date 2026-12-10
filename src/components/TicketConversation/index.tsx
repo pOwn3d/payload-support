@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import type { Message, TimeEntry, ClientInfo, CannedResponse, ActivityEntry, SatisfactionSurvey } from './types'
 import type { RichTextEditorHandle } from './context'
+import { plainTextToEditorHtml } from '../RichTextEditor/plainText'
 import { C, s, layoutStyles } from './constants'
 import { getDateLabel, formatMessageDate } from './utils'
 import { CodeBlockRenderer, CodeBlockRendererHtml } from './components/CodeBlock'
@@ -802,8 +803,8 @@ const TicketConversationInner: React.FC = () => {
             onInsert={(block) => {
               const nb = replyBody ? replyBody + block : block
               setReplyBody(nb)
-              setReplyHtml(nb.replace(/\n/g, '<br/>'))
-              replyEditorRef.current?.setContent(nb.replace(/\n/g, '<br/>'))
+              setReplyHtml(plainTextToEditorHtml(nb))
+              replyEditorRef.current?.setContent(plainTextToEditorHtml(nb))
             }}
           />
 {features.canned && cannedResponses.length > 0 && (
