@@ -7,7 +7,8 @@ import sanitizeHtml from 'sanitize-html'
  * admin views, so unsanitized HTML is a stored-XSS vector: a client could inject
  * a payload that runs in an agent's session → session theft → cross-client access.
  *
- * Applied server-side on write (TicketMessages `beforeChange`). Strips <script>,
+ * Applied server-side on write (TicketMessages `beforeChange`) and again by
+ * `emailRichContent` before a body goes into an email. Strips <script>,
  * <iframe>/<embed>/<object>, inline event handlers (`on*`) and `javascript:` URIs,
  * and restricts inline styles to a safe property/value allow-list (no `url()` /
  * `expression()`).

@@ -190,9 +190,11 @@ export default defineConfig([
       // 2. Prepend 'use client' to client files
       function processDir(dir: string, pattern: (file: string, path: string) => boolean) {
         try {
-          for (const file of readdirSync(dir)) {
+          // The entry type comes with the listing: no separate check before reading
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const file = entry.name
             const path = join(dir, file)
-            if (statSync(path).isDirectory()) {
+            if (entry.isDirectory()) {
               processDir(path, pattern)
               continue
             }

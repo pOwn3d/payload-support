@@ -182,24 +182,29 @@ export function MessageWithCodeBlocks({ text, style }: { text: string; style?: R
   )
 }
 
+const ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  '#39': "'",
+}
+
 /**
  * Converts HTML to plain text while preserving line breaks from block-level tags.
+ * The result is text: render it as a React child, never as HTML.
  */
-function htmlToText(html: string): string {
-  return html
+export function htmlToText(html: string): string {
+  const withBreaks = html
     // Convert line breaks first (before stripping)
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|h[1-6]|tr|pre)>/gi, '\n')
-    .replace(/<\/?(ul|ol|table|tbody|thead)[^>]*>/gi, '')
+  return withBreaks
     // Strip remaining tags
     .replace(/<[^>]+>/g, '')
-    // Decode common HTML entities
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    // Decode common HTML entities, in a single pass
+    .replace(/&(nbsp|amp|lt|gt|quot|#39);/g, (_match, name: string) => ENTITIES[name])
     // Collapse 3+ newlines into 2
     .replace(/\n{3,}/g, '\n\n')
     .trim()

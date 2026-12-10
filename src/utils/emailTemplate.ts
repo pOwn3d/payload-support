@@ -17,6 +17,7 @@
  */
 
 import { generateTrackingToken } from '../endpoints/track-open'
+import { sanitizeMessageHtml } from './sanitizeHtml'
 
 // ─── Design tokens ───────────────────────────────────────────────────
 
@@ -100,6 +101,9 @@ export function emailTrackingPixel(ticketId: number | string, messageId?: number
 /**
  * Convert WYSIWYG HTML to email-safe HTML with inline styles.
  * Handles blockquotes, images, links, lists, and paragraphs.
+ *
+ * The input first goes through the same allow-list as stored message bodies
+ * (`sanitizeMessageHtml`); every later step only works on that output.
  */
 export function emailRichContent(html: string, config?: EmailTemplateConfig): string {
   const c = resolveConfig(config)
@@ -109,7 +113,10 @@ export function emailRichContent(html: string, config?: EmailTemplateConfig): st
   function styleTag(input: string, tag: string, style: string): string {
     const regex = new RegExp(`<${tag}(\\s[^>]*)?>`, 'gi')
     return input.replace(regex, (_match, attrs) => {
-      const cleanAttrs = (attrs || '').replace(/\s*style="[^"]*"/g, '')
+      const cleanAttrs = (attrs || '')
+        // Whole attributes only: a match inside a value would join what surrounds it
+        .replace(/\s+([^\s=/>"]+)(="[^"]*")?/g, (attr: string, name: string) => name === 'style' ? '' : attr)
+        .replace(/\s*\/$/, '') // self-closing slash, e.g. <img … />
       return `<${tag}${cleanAttrs} style="${style}">`
     })
   }
@@ -148,9 +155,14 @@ export function emailRichContent(html: string, config?: EmailTemplateConfig): st
       .join('')
   }
 
-  let result = html
-    // Make relative image URLs absolute
-    .replace(/src="\/([^"]+)"/g, `src="${baseUrl}/$1"`)
+  // NUL delimits the code block placeholders below: the input must not carry any
+  let result = sanitizeMessageHtml(html.replace(/\x00/g, ''))
+    // Tag by tag: a backtick must never delimit a code block, a line break must never split
+    // the tag, and relative image URLs become absolute without reaching into the text
+    .replace(/<[^>]*>/g, (tag) => tag
+      .replace(/`/g, '&#96;')
+      .replace(/\n/g, '&#10;')
+      .replace(/ src="\/([^"]+)"/g, ` src="${baseUrl}/$1"`))
 
   // Convert fenced code blocks BEFORE other processing (protects code from HTML styling)
   result = convertFencedCodeBlocks(result)
@@ -163,23 +175,6 @@ export function emailRichContent(html: string, config?: EmailTemplateConfig): st
   result = styleTag(result, 'ol', 'margin: 8px 0; padding-left: 24px;')
   result = styleTag(result, 'li', `margin: 4px 0; line-height: 1.6; color: ${COLORS.text};`)
   result = styleTag(result, 'p', `margin: 0 0 12px 0; line-height: 1.75; font-size: 15px; color: ${COLORS.text};`)
-
-  // Strip dangerous content — keep this in sync with any rich-text source.
-  result = result
-    // <script>…</script> and <style>…</style> (including unclosed/nested-ish)
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-    // Embedded frames / plugins — never valid in email, common XSS vector
-    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-    .replace(/<iframe\b[^>]*\/?>/gi, '')
-    .replace(/<embed\b[^>]*\/?>/gi, '')
-    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
-    // Inline event handlers (onclick, onload, …)
-    .replace(/\bon\w+\s*=\s*"[^"]*"/gi, '')
-    .replace(/\bon\w+\s*=\s*'[^']*'/gi, '')
-    .replace(/\bon\w+\s*=\s*[^\s>]+/gi, '')
-    // javascript: URIs
-    .replace(/javascript:/gi, '')
 
   return `<div style="font-size: 15px; line-height: 1.75; color: ${COLORS.text};">${result}</div>`
 }

@@ -7,9 +7,8 @@ import { dbFind, dbUpdate } from '../utils/db'
 import { issueTwoFactorChallenge, normalizeEmail, verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
 
 function generateSecureCode(): string {
-  const buf = crypto.randomBytes(4)
-  const num = buf.readUInt32BE(0) % 900000 + 100000
-  return String(num)
+  // randomInt is uniform over [min, max): no modulo bias
+  return String(crypto.randomInt(100000, 1000000))
 }
 
 function hashCode(code: string): string {
