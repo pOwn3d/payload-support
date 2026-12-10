@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFindByID, dbCreate, dbUpdate } from '../utils/db'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 /**
  * POST /api/support/split-ticket
@@ -37,6 +38,12 @@ export function createSplitTicketEndpoint(slugs: CollectionSlugs): Endpoint {
           return Response.json({ error: 'Cannot resolve source ticket' }, { status: 400 })
         }
 
+        if (!(await agentCanSeeTicket(payload, slugs, req.user.id, sourceTicket.id))) {
+          return Response.json({ error: 'Message not found' }, { status: 404 })
+        }
+
+        const teamId = typeof sourceTicket.team === 'object' ? sourceTicket.team?.id : sourceTicket.team
+
         const clientId = typeof sourceTicket.client === 'object'
           ? sourceTicket.client.id
           : sourceTicket.client
@@ -51,6 +58,7 @@ export function createSplitTicketEndpoint(slugs: CollectionSlugs): Endpoint {
             category: sourceTicket.category || 'question',
             source: sourceTicket.source || 'portal',
             relatedTickets: [sourceTicket.id],
+            ...(teamId ? { team: teamId } : {}),
           },
           overrideAccess: true,
         }) as any

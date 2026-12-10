@@ -4,6 +4,7 @@ import type { CollectionSlugs } from '../utils/slugs'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind, dbCreate, dbUpdate } from '../utils/db'
+import { agentChatWhere, withScope } from '../utils/teamAccess'
 
 
 /**
@@ -24,12 +25,14 @@ export function createAdminChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
         const session = url.searchParams.get('session')
         const after = url.searchParams.get('after')
 
+        const scope = await agentChatWhere(payload, slugs, req.user.id)
+
         if (session) {
           const where: Where = { session: { equals: session } }
           if (after) where.createdAt = { greater_than: after }
 
           const messages = await dbFind(payload, slugs.chatMessages, {
-            where,
+            where: withScope(where, scope),
             sort: 'createdAt',
             limit: 200,
             depth: 1,
@@ -46,6 +49,7 @@ export function createAdminChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
 
         // List recent sessions: fetch only recent messages, limit to 50
         const recentMessages = await dbFind(payload, slugs.chatMessages, {
+          where: scope,
           sort: '-createdAt',
           limit: 50,
           depth: 1,

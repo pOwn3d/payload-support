@@ -4,6 +4,7 @@ import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
 import { escapeHtml } from '../utils/emailTemplate'
 import { generateInvoicePdf, type InvoiceLine } from '../utils/invoicePdf'
+import { agentTicketWhere, withScope } from '../utils/teamAccess'
 
 /**
  * GET /api/support/billing/invoice?from=YYYY-MM-DD&to=YYYY-MM-DD&projectId=...&format=html|pdf
@@ -47,12 +48,14 @@ export function createInvoiceEndpoint(slugs: CollectionSlugs): Endpoint {
           ],
         }
 
+        const scopedWhere = withScope(where, await agentTicketWhere(payload, slugs, req.user.id))
+
         const tickets: Array<Record<string, unknown>> = []
         let page = 1
         let hasMore = true
         while (hasMore && page <= 50) {
           const batch = await dbFind(payload, slugs.tickets, {
-            where, limit: 500, page, depth: 2, overrideAccess: true,
+            where: scopedWhere, limit: 500, page, depth: 2, overrideAccess: true,
             select: { ticketNumber: true, subject: true, billedAmount: true, totalTimeMinutes: true, project: true, client: true },
           })
           tickets.push(...(batch.docs as Array<Record<string, unknown>>))

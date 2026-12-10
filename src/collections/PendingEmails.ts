@@ -1,6 +1,7 @@
 import type { CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { verifySecret } from '../utils/webhookSecurity'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 // ─── Collection factory ──────────────────────────────────
 
@@ -14,9 +15,18 @@ export function createPendingEmailsCollection(slugs: CollectionSlugs): Collectio
       hidden: true, // Managed via custom admin view
     },
     access: {
-      read: ({ req }) => Boolean(req.user?.collection === slugs.users),
-      update: ({ req }) => Boolean(req.user?.collection === slugs.users),
-      delete: ({ req }) => Boolean(req.user?.collection === slugs.users),
+      read: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { field: 'processedTicket', allowUnlinked: true })) ?? true
+      },
+      update: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { field: 'processedTicket', allowUnlinked: true })) ?? true
+      },
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { field: 'processedTicket', allowUnlinked: true })) ?? true
+      },
       create: ({ req }) => {
         // Allow admin users or webhook calls with secret header
         if (req.user?.collection === slugs.users) return true

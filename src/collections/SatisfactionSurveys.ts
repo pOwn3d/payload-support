@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 // ─── Collection factory ──────────────────────────────────
 
@@ -92,15 +93,20 @@ export function createSatisfactionSurveysCollection(slugs: CollectionSlugs): Col
         if (req.user?.collection === slugs.supportClients) return true
         return false
       },
-      read: ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
+      read: async ({ req }) => {
+        if (req.user?.collection === slugs.users) {
+          return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+        }
         if (req.user?.collection === slugs.supportClients) {
           return { client: { equals: req.user.id } }
         }
         return false
       },
       update: () => false, // Surveys are immutable once submitted
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+      },
     },
     timestamps: true,
   }

@@ -1,6 +1,7 @@
 import type { CollectionConfig, Where } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { resolveAccessibleTicketIds } from '../utils/ticketAccess'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 // ─── Collection factory ──────────────────────────────────
 
@@ -68,7 +69,9 @@ export function createTicketActivityLogCollection(slugs: CollectionSlugs): Colle
     access: {
       create: () => false, // Created only by hooks via overrideAccess
       read: async ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
+        if (req.user?.collection === slugs.users) {
+          return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        }
         // Clients can read activity logs only for tickets they own/collaborate on.
         // Constrain by `ticket IN (...)` rather than a nested relationship filter
         // (security boundary). Empty set → sentinel id (fail closed).
@@ -79,7 +82,10 @@ export function createTicketActivityLogCollection(slugs: CollectionSlugs): Colle
         return false
       },
       update: () => false,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     timestamps: true,
   }

@@ -12,6 +12,7 @@ import { sanitizeMessageHtml } from '../utils/sanitizeHtml'
 import { queueClientNotification } from '../utils/notificationQueue'
 import { sendPushToUser } from '../utils/push'
 import { dbFind, dbCreate, dbFindByID } from '../utils/db'
+import { agentLinkedWhere } from '../utils/teamAccess'
 
 /**
  * Cross-tenant write guard for support-clients.
@@ -577,7 +578,9 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
     access: {
       create: ({ req }) => req.user?.collection === slugs.users || req.user?.collection === slugs.supportClients,
       read: async ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
+        if (req.user?.collection === slugs.users) {
+          return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        }
         if (req.user?.collection === slugs.supportClients) {
           // Constrain to tickets the client owns or collaborates on, then filter
           // messages by `ticket IN (...)`. We do NOT use a nested relationship
@@ -595,14 +598,19 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
         }
         return false
       },
-      update: ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
+      update: async ({ req }) => {
+        if (req.user?.collection === slugs.users) {
+          return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        }
         if (req.user?.collection === slugs.supportClients) {
           return { and: [{ authorClient: { equals: req.user.id } } as Where, { authorType: { equals: 'client' } } as Where] }
         }
         return false
       },
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     timestamps: true,
   }

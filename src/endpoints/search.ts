@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
+import { agentLinkedWhere, agentTicketWhere, withScope } from '../utils/teamAccess'
 
 /**
  * GET /api/support/search?q=term
@@ -24,14 +25,19 @@ export function createSearchEndpoint(slugs: CollectionSlugs): Endpoint {
           return Response.json({ tickets: [], clients: [], messages: [], articles: [] })
         }
 
+        const [ticketScope, messageScope] = await Promise.all([
+          agentTicketWhere(payload, slugs, req.user.id),
+          agentLinkedWhere(payload, slugs, req.user.id),
+        ])
+
         const [ticketsRes, clientsRes, messagesRes, articlesRes] = await Promise.all([
           dbFind(payload, slugs.tickets, {
-            where: {
+            where: withScope({
               or: [
                 { ticketNumber: { contains: q } },
                 { subject: { contains: q } },
               ],
-            },
+            }, ticketScope),
             sort: '-updatedAt',
             limit: 8,
             depth: 1,
@@ -51,7 +57,7 @@ export function createSearchEndpoint(slugs: CollectionSlugs): Endpoint {
             overrideAccess: true,
           }),
           dbFind(payload, slugs.ticketMessages, {
-            where: { body: { contains: q } },
+            where: withScope({ body: { contains: q } }, messageScope),
             sort: '-createdAt',
             limit: 5,
             depth: 1,

@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
+import { agentChatWhere, withScope } from '../utils/teamAccess'
 
 /**
  * GET /api/support/admin-chat-stream?session=xxx
@@ -59,11 +60,13 @@ function createSessionStream(
       // Poll DB every 2 seconds for new messages in this session
       const interval = setInterval(async () => {
         try {
+          // Resolved on every poll: a ticket can change team while the stream is open.
+          const scope = await agentChatWhere(req.payload, slugs, req.user.id)
           const messages = await dbFind(req.payload, slugs.chatMessages, {
-            where: {
+            where: withScope({
               session: { equals: sessionId },
               createdAt: { greater_than: lastCheck },
-            },
+            }, scope),
             sort: 'createdAt',
             limit: 50,
             depth: 1,
@@ -140,7 +143,9 @@ function createSessionListStream(req: any, slugs: CollectionSlugs): Response {
 
       const interval = setInterval(async () => {
         try {
+          const scope = await agentChatWhere(req.payload, slugs, req.user.id)
           const recentMessages = await dbFind(req.payload, slugs.chatMessages, {
+            where: scope,
             sort: '-createdAt',
             limit: 50,
             depth: 1,

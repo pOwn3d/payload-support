@@ -3,6 +3,7 @@ import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { runAiAgent } from '../utils/aiAgent'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 /**
  * POST /api/support/ai-agent   body: { ticketId, confidenceThreshold? }
@@ -25,6 +26,9 @@ export function createAiAgentEndpoint(slugs: CollectionSlugs, store?: RateLimitS
         try { body = (await req.json!()) as typeof body } catch { /* no body */ }
         if (!body.ticketId) {
           return Response.json({ error: 'ticketId requis.' }, { status: 400 })
+        }
+        if (!(await agentCanSeeTicket(req.payload, slugs, req.user.id, body.ticketId))) {
+          return Response.json({ error: 'Ticket introuvable.' }, { status: 404 })
         }
         const result = await runAiAgent(req.payload, slugs, body.ticketId, {
           confidenceThreshold: body.confidenceThreshold,

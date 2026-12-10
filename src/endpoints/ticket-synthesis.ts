@@ -5,6 +5,7 @@ import { generateTicketSynthesis } from '../utils/generateTicketSynthesis'
 import { dbFindByID } from '../utils/db'
 import type { SupportCapabilities } from '../types'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 /**
  * POST /api/support/ticket-synthesis?ticketId=X[&force=true]
@@ -46,6 +47,10 @@ export function createTicketSynthesisEndpoint(
         const ticketId = Number(ticketIdRaw)
         if (Number.isNaN(ticketId)) {
           return Response.json({ error: 'ticketId must be a number' }, { status: 400 })
+        }
+
+        if (!(await agentCanSeeTicket(payload, slugs, req.user.id, ticketId))) {
+          return Response.json({ error: 'Ticket not found' }, { status: 404 })
         }
 
         if (!force) {

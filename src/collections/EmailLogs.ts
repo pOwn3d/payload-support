@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { agentTicketNumberWhere } from '../utils/teamAccess'
 
 // ─── Collection factory ──────────────────────────────────
 
@@ -17,10 +18,16 @@ export function createEmailLogsCollection(slugs: CollectionSlugs): CollectionCon
       enableRichTextRelationship: false,
     },
     access: {
-      read: ({ req }) => req.user?.collection === slugs.users,
+      read: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentTicketNumberWhere(req.payload, slugs, req.user.id)) ?? true
+      },
       create: () => false, // Logs are system-generated (server-side uses overrideAccess)
       update: () => false,
-      delete: ({ req }) => req.user?.collection === slugs.users,
+      delete: async ({ req }) => {
+        if (req.user?.collection !== slugs.users) return false
+        return (await agentTicketNumberWhere(req.payload, slugs, req.user.id)) ?? true
+      },
     },
     fields: [
       {

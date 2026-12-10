@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbUpdate } from '../utils/db'
+import { agentCanSeeTicket } from '../utils/teamAccess'
 
 /**
  * POST /api/support/tickets/:id/escalate
@@ -24,6 +25,10 @@ export function createEscalateEndpoint(slugs: CollectionSlugs): Endpoint {
         const ticketId = Number(idRaw)
         if (Number.isNaN(ticketId)) {
           return Response.json({ error: 'invalid-id' }, { status: 400 })
+        }
+
+        if (!(await agentCanSeeTicket(req.payload, slugs, req.user.id, ticketId))) {
+          return Response.json({ error: 'Ticket not found' }, { status: 404 })
         }
 
         const ticket = await dbUpdate(req.payload, slugs.tickets, {

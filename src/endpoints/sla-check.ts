@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
+import { agentTicketWhere, withScope } from '../utils/teamAccess'
 
 /**
  * GET /api/support/sla-check
@@ -20,8 +21,10 @@ export function createSlaCheckEndpoint(slugs: CollectionSlugs): Endpoint {
         const now = new Date()
         const nowISO = now.toISOString()
 
+        const scope = await agentTicketWhere(payload, slugs, req.user.id)
+
         const { docs: tickets } = await dbFind(payload, slugs.tickets, {
-          where: {
+          where: withScope({
             and: [
               { status: { in: ['open', 'waiting_client'] } },
               {
@@ -31,7 +34,7 @@ export function createSlaCheckEndpoint(slugs: CollectionSlugs): Endpoint {
                 ],
               },
             ],
-          },
+          }, scope),
           limit: 500,
           depth: 1,
           overrideAccess: true,
