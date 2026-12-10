@@ -131,6 +131,23 @@ describe('authentication responses', () => {
     expect(response.status).toBe(400)
   })
 
+  it('answers state_mismatch when the returned state is not a string', async () => {
+    stubGoogleEnv()
+    const fetchSpy = stubGoogleExchange()
+
+    const endpoint = createOAuthGoogleEndpoint(slugs)
+    for (const state of [1, true, ['issued-state'], { value: 'issued-state' }]) {
+      const response = await endpoint.handler(oauthCallbackReq({
+        cookie: `${OAUTH_STATE_COOKIE}=issued-state`,
+        body: { code: 'code', state },
+      }) as never)
+
+      expect(response.status).toBe(400)
+      await expect(response.json()).resolves.toEqual({ error: 'state_mismatch' })
+    }
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
   it('issues the OAuth state as an HttpOnly cookie at the login step', async () => {
     stubGoogleEnv()
     const endpoint = createOAuthGoogleEndpoint(slugs)

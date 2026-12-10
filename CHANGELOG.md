@@ -6,8 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Nothing changes unless you set `features: { mcp: true }`. Turning it on adds three collections:
-generate and run a migration.
+The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three
+collections: generate and run a migration. The entries under *Changed* apply to every install.
 
 ### Added
 
@@ -18,6 +18,19 @@ generate and run a migration.
   `support-mcp-audit-logs` (no content) and `support-reply-drafts`.
 - `retention.mcpAuditLogsDays` (default 180). The MCP audit log is purged by the scheduled task
   only: `DELETE /support/purge-logs` does not accept it, and without `retention` it is never purged.
+
+### Changed
+
+- `emailRichContent` now runs its input through the same allow-list as stored message bodies. If
+  you call it with your own HTML, tags, attributes and URL schemes outside that list are dropped.
+
+### Fixed
+
+- Code blocks in a message no longer decode an HTML entity twice.
+- `emailRichContent` no longer rewrites a `src="/…"` written in the message text, and keeps tags
+  whole around code blocks.
+- A Google sign-in callback with a malformed `state` answers `state_mismatch` instead of an error 500.
+- Two-factor codes are drawn uniformly over the six-digit range.
 
 ## [6.0.5] - 2026-09-29
 

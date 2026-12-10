@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useId, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { RichTextEditor, type RichTextEditorHandle } from '../../components/RichTextEditor/index'
-import { hasCodeBlocks, MessageWithCodeBlocks, CodeBlockRendererHtml } from '../../components/TicketConversation/components/CodeBlock'
+import { hasCodeBlocks, htmlToText, MessageWithCodeBlocks, CodeBlockRendererHtml } from '../../components/TicketConversation/components/CodeBlock'
 import { CodeBlockInserter } from '../../components/TicketConversation/components/CodeBlockInserter'
 import { useFeatures } from '../../components/TicketConversation/hooks/useFeatures'
 import { computeSlaState, formatSlaRemaining } from '../shared/sla'
@@ -765,7 +765,7 @@ const [clientTyping, setClientTyping] = useState(false)
                         </div>
                       ) : (msg as unknown as { deletedAt?: string }).deletedAt ? (
                         <div className={s.messageBody} style={{ color: '#94a3b8', fontStyle: 'italic' }}>{t('detail.messageDeleted')}</div>
-                      ) : msg.bodyHtml && hasCodeBlocks(msg.bodyHtml.replace(/<[^>]+>/g, '')) ? (
+                      ) : msg.bodyHtml && hasCodeBlocks(htmlToText(msg.bodyHtml)) ? (
                         <CodeBlockRendererHtml html={msg.bodyHtml} />
                       ) : msg.bodyHtml ? (
                         <div className={`${s.messageBody} ${s.rteDisplay}`} dangerouslySetInnerHTML={{ __html: msg.bodyHtml }} />

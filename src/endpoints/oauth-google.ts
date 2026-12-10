@@ -64,11 +64,12 @@ export function clearedStateCookie(): string {
 }
 
 /** Constant-time comparison — the state is a secret for the length of the flow. */
-function statesMatch(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return false
-  const left = crypto.createHash('sha256').update(a).digest()
-  const right = crypto.createHash('sha256').update(b).digest()
-  return crypto.timingSafeEqual(left, right)
+function statesMatch(issued: string | null, returned: unknown): boolean {
+  if (!issued || typeof returned !== 'string') return false
+  const left = Buffer.from(issued)
+  const right = Buffer.from(returned)
+  // The length of a state is public; only its content needs a constant-time check
+  return left.length === right.length && crypto.timingSafeEqual(left, right)
 }
 
 export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAuthGoogleOptions): Endpoint {
