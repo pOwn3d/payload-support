@@ -3,11 +3,11 @@ import type { CollectionSlugs } from './slugs'
 import { dbDelete } from './db'
 
 /**
- * How long the two journals are kept, in days.
+ * How long the journals are kept, in days.
  *
  * Defaults follow the CNIL guidance the README documents: six months would be
  * the floor for connection logs, a year is the ceiling usually accepted, and
- * these two values sit inside that range while staying long enough to
+ * these values sit inside that range while staying long enough to
  * investigate an intrusion. Set a value to 0 to disable the automatic purge of
  * that journal — never to mean "delete everything", which is what `days=0`
  * means on the manual endpoint.
@@ -17,6 +17,8 @@ export interface RetentionConfig {
   authLogsDays?: number
   /** Retention of `email-logs` in days. `0` disables the scheduled purge. */
   emailLogsDays?: number
+  /** Retention of the MCP audit log in days (`features.mcp`). `0` disables its purge. */
+  mcpAuditLogsDays?: number
   /**
    * Cron for the scheduled purge. Payload's cron takes an optional leading
    * seconds field. Default: every day at 03:30.
@@ -29,13 +31,18 @@ export interface RetentionConfig {
 export const DEFAULT_RETENTION = {
   authLogsDays: 180,
   emailLogsDays: 365,
+  mcpAuditLogsDays: 180,
   cron: '0 30 3 * * *',
   queue: 'default',
 } as const
 
 export const PURGE_LOGS_TASK_SLUG = 'support-purge-logs'
 
-/** Journals the purge is allowed to touch, keyed by their public name. */
+/**
+ * Journals the manual purge endpoint may touch, keyed by their public name. The
+ * MCP audit log is left out on purpose: it records what an agent's assistant did,
+ * so only the scheduled purge removes it.
+ */
 export function purgeableCollections(slugs: CollectionSlugs): Record<string, string> {
   return {
     'email-logs': slugs.emailLogs,
@@ -91,6 +98,12 @@ export async function runScheduledPurge(
     ['auth-logs', slugs.authLogs, retention?.authLogsDays ?? DEFAULT_RETENTION.authLogsDays],
     ['email-logs', slugs.emailLogs, retention?.emailLogsDays ?? DEFAULT_RETENTION.emailLogsDays],
   ]
+
+  const registered = payload.collections as Record<string, unknown> | undefined
+  // Listed only on installs running `features.mcp`; same period as `auth-logs`.
+  if (registered?.[slugs.mcpAuditLogs]) {
+    plan.push(['mcp-audit-logs', slugs.mcpAuditLogs, retention?.mcpAuditLogsDays ?? DEFAULT_RETENTION.mcpAuditLogsDays])
+  }
 
   const purged: Record<string, number> = {}
   const skipped: string[] = []

@@ -26,6 +26,9 @@ export interface CollectionSlugs {
   pushSubscriptions: string
   rateLimits: string
   counters: string
+  mcpKeys: string
+  mcpAuditLogs: string
+  replyDrafts: string
   users: string
   media: string
 }
@@ -54,6 +57,9 @@ export const DEFAULT_SLUGS: CollectionSlugs = {
   pushSubscriptions: 'push-subscriptions',
   rateLimits: 'support-rate-limits',
   counters: 'support-counters',
+  mcpKeys: 'support-mcp-keys',
+  mcpAuditLogs: 'support-mcp-audit-logs',
+  replyDrafts: 'support-reply-drafts',
   users: 'users',
   media: 'media',
 }

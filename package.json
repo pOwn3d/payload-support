@@ -42,7 +42,8 @@
   },
   "bin": {
     "support-uninstall": "./scripts/uninstall.mjs",
-    "support-audit-sla": "./scripts/audit-sla-breaches.mjs"
+    "support-audit-sla": "./scripts/audit-sla-breaches.mjs",
+    "support-mcp": "./scripts/mcp-server.mjs"
   },
   "files": [
     "dist",
@@ -117,6 +118,7 @@
     "provenance": true
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@payloadcms/db-sqlite": "^3.88.0",
     "@payloadcms/graphql": "^3.88.0",
     "@payloadcms/next": "^3.88.0",

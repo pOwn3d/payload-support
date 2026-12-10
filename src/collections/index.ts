@@ -23,3 +23,8 @@ export { createSupportTeamCollection } from './SupportTeam'
 export { createPushSubscriptionCollection } from './PushSubscription'
 export { createSupportRateLimitsCollection } from './SupportRateLimits'
 export { createSupportCountersCollection } from './SupportCounters'
+export {
+  createSupportMcpKeysCollection,
+  createSupportMcpAuditLogsCollection,
+  createSupportReplyDraftsCollection,
+} from './SupportMcp'

@@ -29,6 +29,9 @@ import {
   createPushSubscriptionCollection,
   createSupportRateLimitsCollection,
   createSupportCountersCollection,
+  createSupportMcpKeysCollection,
+  createSupportMcpAuditLogsCollection,
+  createSupportReplyDraftsCollection,
 } from './collections'
 import { PayloadRateLimitStore } from './utils/rateLimiter'
 import { DEFAULT_RETENTION, PURGE_LOGS_TASK_SLUG, runScheduledPurge } from './utils/retention'
@@ -128,6 +131,13 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     if (features.chat) supportCollections.push(createChatMessagesCollection(slugs))
     if (features.pendingEmails) supportCollections.push(createPendingEmailsCollection(slugs))
     if (features.ai !== false) supportCollections.push(createClientSummariesCollection(slugs))
+    if (features.mcp) {
+      supportCollections.push(
+        createSupportMcpKeysCollection(slugs),
+        createSupportMcpAuditLogsCollection(slugs),
+        createSupportReplyDraftsCollection(slugs),
+      )
+    }
 
     // ─── Admin Views ─────────────────────────────────────
 
