@@ -20,6 +20,9 @@ import { createApplyAutomationRules } from '../hooks/automationRules'
 import { agentCanSeeTicket, agentTicketWhere } from '../utils/teamAccess'
 import { generateTicketSynthesis } from '../utils/generateTicketSynthesis'
 import { dbFind, dbCreate, dbDelete } from '../utils/db'
+import { FIXED_SLUGS } from '../utils/slugs'
+import { isRegistered } from '../utils/relink'
+import { guardTransaction } from '../utils/atomic'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -529,19 +532,39 @@ function createCascadeDelete(slugs: CollectionSlugs): CollectionBeforeDeleteHook
     if (req.user?.collection === slugs.users && !(await agentCanSeeTicket(req, slugs, id))) {
       throw new Forbidden(req.t)
     }
-    const collections = [slugs.ticketMessages, slugs.ticketActivityLog, slugs.timeEntries, slugs.satisfactionSurveys, slugs.replyDrafts]
-    for (const slug of collections) {
-      // `req` must be forwarded: it carries the ambient transaction. Without
-      // it these cascades open their own connection and, on SQLite, deadlock
-      // against the transaction that is deleting the ticket — the delete then
-      // fails silently (Payload collects per-document errors instead of
-      // throwing) and the children survive the parent.
-      if (!req.payload.collections?.[slug as never]) continue
-      await dbDelete(req.payload, slug, {
-        where: { ticket: { equals: id } },
-        overrideAccess: true,
-        req,
-      })
+    // Messages last: without transactions, a failure then spares the conversation.
+    const collections = [
+      FIXED_SLUGS.ticketFeedback,
+      FIXED_SLUGS.ticketCollaborators,
+      slugs.satisfactionSurveys,
+      slugs.replyDrafts,
+      slugs.ticketActivityLog,
+      slugs.timeEntries,
+      slugs.ticketMessages,
+    ]
+    const check = await guardTransaction(req)
+    // Tells the time rollup not to rewrite a ticket that is going away.
+    req.context = req.context ?? {}
+    req.context[`deletingTicket:${id}`] = true
+    try {
+      for (const slug of collections) {
+        // `req` must be forwarded: it carries the ambient transaction. Without
+        // it these cascades open their own connection and, on SQLite, deadlock
+        // against the transaction that is deleting the ticket.
+        if (!isRegistered(req, slug)) continue
+        const result = await dbDelete<{ errors?: Array<{ message: string }> }>(req.payload, slug, {
+          where: { ticket: { equals: id } },
+          overrideAccess: true,
+          req,
+        })
+        // Delete-many collects per-document errors instead of throwing.
+        if (result?.errors?.length) {
+          throw new Error(`Could not delete the ${slug} of ticket ${id}: ${result.errors[0].message}`)
+        }
+        check()
+      }
+    } finally {
+      delete req.context[`deletingTicket:${id}`]
     }
   }
 }

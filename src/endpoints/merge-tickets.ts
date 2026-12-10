@@ -1,8 +1,11 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
-import { dbFind, dbFindByID, dbCreate, dbUpdate, dbDelete } from '../utils/db'
+import { dbCount, dbFindByID, dbUpdate, dbDelete } from '../utils/db'
 import { agentCanSeeTicket } from '../utils/teamAccess'
+import { FIXED_SLUGS } from '../utils/slugs'
+import { findAll, isRegistered, relink } from '../utils/relink'
+import { inTransaction } from '../utils/atomic'
 
 /**
  * POST /api/support/merge-tickets
@@ -54,82 +57,145 @@ export function createMergeTicketsEndpoint(slugs: CollectionSlugs): Endpoint {
           return Response.json({ error: 'Les deux tickets doivent appartenir au même client' }, { status: 400 })
         }
 
-        // Move all messages from source to target
-        const messages = await dbFind(payload, slugs.ticketMessages, {
-          where: { ticket: { equals: sourceTicketId } },
-          limit: 500,
-          depth: 0,
-          overrideAccess: true,
-        })
-
-        for (const msg of messages.docs) {
-          await dbUpdate(payload, slugs.ticketMessages, {
-            id: msg.id,
-            data: { ticket: targetTicketId },
-            overrideAccess: true,
-          })
+        // A ticket holds one rating and one survey: moving a second one is
+        // impossible, and dropping it with the source would lose it.
+        for (const [slug, label, removal] of [
+          [FIXED_SLUGS.ticketFeedback, 'un avis', "Supprimez l'un des deux avant de fusionner."],
+          [
+            slugs.satisfactionSurveys,
+            'une enquête de satisfaction',
+            `Supprimez l'une des deux avant de fusionner, par l'API (collection ${slugs.satisfactionSurveys}, masquée dans l'administration).`,
+          ],
+        ]) {
+          if (!isRegistered(req, slug)) continue
+          const [onSource, onTarget] = await Promise.all(
+            [source.id, target.id].map((id) =>
+              dbCount(payload, slug, { where: { ticket: { equals: id } }, overrideAccess: true }),
+            ),
+          )
+          if (onSource.totalDocs > 0 && onTarget.totalDocs > 0) {
+            return Response.json(
+              { error: `Les deux tickets ont déjà ${label}. ${removal}` },
+              { status: 409 },
+            )
+          }
         }
 
-        // Move time entries
-        const timeEntries = await dbFind(payload, slugs.timeEntries, {
-          where: { ticket: { equals: sourceTicketId } },
-          limit: 500,
-          depth: 0,
-          overrideAccess: true,
-        })
+        const sourceNumber = (source as any).ticketNumber || `#${source.id}`
 
-        for (const entry of timeEntries.docs) {
-          await dbUpdate(payload, slugs.timeEntries, {
-            id: entry.id,
-            data: { ticket: targetTicketId },
-            overrideAccess: true,
+        const moved = await inTransaction(req, async (check) => {
+          const move = (slug: string, field = 'ticket', options?: { direct?: boolean }) =>
+            relink(req, check, slug, field, source.id, target.id, options)
+
+          // Through the collection: its rollup takes each entry off the source
+          // total and adds it to the target's, so both stay right at every step.
+          const timeEntries = await move(slugs.timeEntries)
+          await move(FIXED_SLUGS.ticketFeedback)
+          await move(slugs.satisfactionSurveys)
+          await move(slugs.ticketActivityLog)
+          await move(slugs.notificationQueue)
+          await move(slugs.chatMessages)
+          await move(slugs.pendingEmails, 'processedTicket')
+          // The draft guard puts the ticket back on any write made by an agent.
+          await move(slugs.replyDrafts, 'ticket', { direct: true })
+
+          // Collaborators: one row per guest on the target.
+          const guests = new Set(
+            (await findAll(req, FIXED_SLUGS.ticketCollaborators, { ticket: { equals: target.id } }))
+              .map((row) => String(row.client)),
+          )
+          for (const row of await findAll(req, FIXED_SLUGS.ticketCollaborators, { ticket: { equals: source.id } })) {
+            if (!guests.has(String(row.client))) {
+              guests.add(String(row.client))
+              continue
+            }
+            await dbDelete(payload, FIXED_SLUGS.ticketCollaborators, { id: row.id, overrideAccess: true, req })
+            check()
+          }
+          // Direct: a row whose inviter was removed fails validation.
+          await move(FIXED_SLUGS.ticketCollaborators, 'ticket', { direct: true })
+
+          // Links held by tickets, which the delete would silently clear.
+          // Written through the adapter: an unrelated old value on a linked ticket
+          // must not make the update, and so the merge, fail.
+          type TicketId = number | string
+          const relatedOf = (ticket: any): TicketId[] => ticket.relatedTickets ?? []
+          const outsideMerge = (id: TicketId) => String(id) !== String(source.id) && String(id) !== String(target.id)
+          const setRelated = async (id: TicketId, relatedTickets: TicketId[]) => {
+            await payload.db.updateOne({ collection: slugs.tickets as never, id, data: { relatedTickets }, req })
+            check()
+          }
+          for (const ticket of await findAll(req, slugs.tickets, { relatedTickets: { equals: source.id } })) {
+            if (String(ticket.id) === String(target.id)) continue
+            await setRelated(ticket.id, [...relatedOf(ticket).filter(outsideMerge), target.id])
+          }
+          const current = relatedOf(target)
+          const next = [...new Set([...current, ...relatedOf(source)])].filter(outsideMerge)
+          if (next.join() !== current.join()) await setRelated(target.id, next)
+
+          for (const ticket of await findAll(req, slugs.tickets, { mergedInto: { equals: source.id } })) {
+            const mergedInto = String(ticket.id) === String(target.id) ? null : target.id
+            await payload.db.updateOne({ collection: slugs.tickets as never, id: ticket.id, data: { mergedInto }, req })
+            check()
+          }
+
+          // The conversation moves last: without transactions, a failure above
+          // leaves it whole on the source.
+          const messages = await move(slugs.ticketMessages)
+
+          // Internal trace on the target. Written straight to the adapter: it is
+          // not a reply, so it must not stamp a first response or notify anyone.
+          const now = new Date().toISOString()
+          await payload.db.create({
+            collection: slugs.ticketMessages as never,
+            data: {
+              ticket: target.id,
+              body: `Messages fusionnés depuis ${sourceNumber} (${messages} messages, ${timeEntries} entrées de temps)`,
+              authorType: 'admin',
+              isInternal: true,
+              skipNotification: true,
+              createdAt: now,
+              updatedAt: now,
+            },
+            req,
           })
-        }
+          check()
 
-        // Add internal note to target
-        const sourceNumber = (source as any).ticketNumber || `#${sourceTicketId}`
-        await dbCreate(payload, slugs.ticketMessages, {
-          data: {
-            ticket: targetTicketId,
-            body: `Messages fusionnés depuis ${sourceNumber} (${messages.totalDocs} messages, ${timeEntries.totalDocs} entrées de temps)`,
-            authorType: 'admin',
-            isInternal: true,
-            skipNotification: true,
-          },
-          overrideAccess: true,
-        })
+          const setTotal = async (totalTimeMinutes: number) => {
+            await dbUpdate(payload, slugs.tickets, { id: target.id, data: { totalTimeMinutes }, overrideAccess: true, req })
+            check()
+          }
+          if (isRegistered(req, slugs.timeEntries)) {
+            // The entries are the record. A stored total can be out of date, so
+            // adding totals up could bill the same time twice.
+            const entries = await findAll(req, slugs.timeEntries, { ticket: { equals: target.id } })
+            await setTotal(entries.reduce((sum: number, e: any) => sum + (e.duration || 0), 0))
+          } else {
+            // Time tracking is off: the stored totals are all that is left.
+            await setTotal(((source as any).totalTimeMinutes || 0) + ((target as any).totalTimeMinutes || 0))
+            // Emptied at once: if the delete below fails without transactions,
+            // running the merge again must not count this time twice.
+            await payload.db.updateOne({
+              collection: slugs.tickets as never,
+              id: source.id,
+              data: { totalTimeMinutes: 0 },
+              req,
+            })
+            check()
+          }
 
-        // Delete source ticket
-        await dbDelete(payload, slugs.tickets, {
-          id: sourceTicketId,
-          overrideAccess: true,
-        })
+          // The source goes last, once nothing points at it any more.
+          await dbDelete(payload, slugs.tickets, { id: source.id, overrideAccess: true, req })
 
-        // Recalculate totalTimeMinutes on target
-        const allTimeEntries = await dbFind(payload, slugs.timeEntries, {
-          where: { ticket: { equals: targetTicketId } },
-          limit: 500,
-          depth: 0,
-          overrideAccess: true,
-        })
-
-        const totalMinutes = allTimeEntries.docs.reduce(
-          (sum: number, e: any) => sum + (e.duration || 0),
-          0,
-        )
-
-        await dbUpdate(payload, slugs.tickets, {
-          id: targetTicketId,
-          data: { totalTimeMinutes: totalMinutes },
-          overrideAccess: true,
+          return { messages, timeEntries }
         })
 
         return Response.json({
           success: true,
-          messagesMoved: messages.totalDocs,
-          timeEntriesMoved: timeEntries.totalDocs,
+          messagesMoved: moved.messages,
+          timeEntriesMoved: moved.timeEntries,
           sourceTicket: sourceNumber,
-          targetTicket: (target as any).ticketNumber || `#${targetTicketId}`,
+          targetTicket: (target as any).ticketNumber || `#${target.id}`,
         })
       } catch (error) {
         const authResponse = handleAuthError(error)

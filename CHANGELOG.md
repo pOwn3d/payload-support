@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- `POST /support/merge-tickets` answers `409` when both tickets already have a rating, or both have
+  a satisfaction survey, instead of failing halfway or discarding one.
+- Deleting a ticket now also deletes its ratings and collaborator invitations.
+
+### Fixed
+
+- Deleting a rated or shared ticket works, instead of failing after its messages were already gone.
+- Merging tickets moves every message and time entry (not only the first 500), together with the
+  rating, survey, history, collaborators, drafts, notifications, chat messages and ticket links.
+- Merging clients works when chat or pending emails are disabled, and when the source client is
+  rated, invited or has pending notifications. It moves every row, not only the first 500 or 1000,
+  and refuses a client merged into itself.
+- Moving a time entry to another ticket now updates the total of the ticket it left.
+- Merging tickets with time tracking off adds up both time totals instead of resetting the
+  target's. A collaborator whose inviting account was removed no longer blocks a merge.
+- Where the database has transactions on, a deletion or a merge that fails changes nothing. SQLite
+  needs `transactionOptions` for that: see *Deleting and merging* in the README.
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three

@@ -15,6 +15,7 @@ async function recalculateTicketTime(
   slugs: CollectionSlugs,
   ticketId: number | string,
   req?: PayloadRequest,
+  direct = false,
 ): Promise<void> {
   // Sum all time entries for this ticket, paginating to avoid loading all at once
   let totalMinutes = 0
@@ -41,19 +42,23 @@ async function recalculateTicketTime(
     page++
   }
 
-  await payload.update({
-    collection: slugs.tickets,
-    id: ticketId,
-    data: { totalTimeMinutes: totalMinutes },
-    overrideAccess: true,
-    req,
-  })
+  const write = { collection: slugs.tickets, id: ticketId, data: { totalTimeMinutes: totalMinutes }, req }
+  if (direct) await payload.db.updateOne(write)
+  else await payload.update({ ...write, overrideAccess: true })
 }
 
 function createRecalculateTicketTime(slugs: CollectionSlugs): CollectionAfterChangeHook {
-  return async ({ doc, req }) => {
+  return async ({ doc, previousDoc, req }) => {
     if (!doc.ticket) return
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
+    // An entry moved to another ticket must leave the total it was counted in.
+    // That ticket is written through the adapter: validating all of it would let
+    // an old value of its own block the move, with the new total never written.
+    const previous = previousDoc?.ticket
+    const previousId = previous && typeof previous === 'object' ? previous.id : previous
+    if (previousId && String(previousId) !== String(ticketId)) {
+      await recalculateTicketTime(req.payload, slugs, previousId, req, true)
+    }
     await recalculateTicketTime(req.payload, slugs, ticketId, req)
   }
 }
@@ -67,6 +72,7 @@ function createRecalculateTicketTimeOnDelete(slugs: CollectionSlugs): Collection
   return async ({ doc, req }) => {
     if (!doc?.ticket) return
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
+    if (req.context?.[`deletingTicket:${ticketId}`]) return
     try {
       await recalculateTicketTime(req.payload, slugs, ticketId, req)
     } catch (err) {
