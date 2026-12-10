@@ -18,11 +18,11 @@ export function createNotificationQueueCollection(slugs: CollectionSlugs): Colle
       update: () => false,
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { allowUnlinked: true })) ?? true
       },
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { allowUnlinked: true })) ?? true
       },
     },
     fields: [

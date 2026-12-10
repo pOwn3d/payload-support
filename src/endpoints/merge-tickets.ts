@@ -29,7 +29,7 @@ export function createMergeTicketsEndpoint(slugs: CollectionSlugs): Endpoint {
         }
 
         const visible = await Promise.all(
-          [sourceTicketId, targetTicketId].map((id) => agentCanSeeTicket(payload, slugs, req.user.id, id)),
+          [sourceTicketId, targetTicketId].map((id) => agentCanSeeTicket(req, slugs, id)),
         )
         if (!visible[0]) return Response.json({ error: 'Ticket source introuvable' }, { status: 404 })
         if (!visible[1]) return Response.json({ error: 'Ticket cible introuvable' }, { status: 404 })

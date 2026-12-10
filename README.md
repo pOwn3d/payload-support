@@ -334,7 +334,7 @@ Two flags are projections, deliberately not stored twice: `features.autoClose` m
 | `VAPID_SUBJECT` | optional | Push contact (`mailto:` or URL). Defaults to `mailto:support@example.com`. |
 | `SUPPORT_EMAIL` / `SUPPORT_REPLY_TO` | optional | Fallback sender / reply-to addresses when the settings row leaves them empty. |
 | `SUPPORT_CLIENT_BCC` | optional | Archive mailbox blind-copied on client-facing emails. Use a dedicated address, not `support@`, or the inbound anti-loop guard will re-create tickets from the copies. |
-| `SUPPORT_TEAM_SCOPING` | optional | `1` or `true` to scope agents to their own team's tickets and the records attached to them (team-less tickets stay shared). |
+| `SUPPORT_TEAM_SCOPING` | optional | `1` or `true` to scope agents to their own team's tickets, their messages and most records attached to them (team-less tickets stay shared). Not every collection, action or aggregate is scoped: use it to organise work between trusted staff, not to isolate them from each other. |
 | `SUPPORT_WEBHOOK_SECRET` | for machine imports | Expected value of the `x-webhook-secret` header on `POST /api/support/import-conversation`. |
 | `CHANNELS_WEBHOOK_SECRET` | for social channels | Expected value of the `x-channel-secret` header on `POST /api/support/channels/webhook`. |
 | `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_ID` | for WhatsApp replies | Outbound WhatsApp credentials. |

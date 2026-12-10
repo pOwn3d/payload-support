@@ -49,7 +49,7 @@ export function createTicketSynthesisEndpoint(
           return Response.json({ error: 'ticketId must be a number' }, { status: 400 })
         }
 
-        if (!(await agentCanSeeTicket(payload, slugs, req.user.id, ticketId))) {
+        if (!(await agentCanSeeTicket(req, slugs, ticketId))) {
           return Response.json({ error: 'Ticket not found' }, { status: 404 })
         }
 

@@ -61,7 +61,7 @@ function createSessionStream(
       const interval = setInterval(async () => {
         try {
           // Resolved on every poll: a ticket can change team while the stream is open.
-          const scope = await agentChatWhere(req.payload, slugs, req.user.id)
+          const scope = await agentChatWhere({ payload: req.payload, user: req.user }, slugs)
           const messages = await dbFind(req.payload, slugs.chatMessages, {
             where: withScope({
               session: { equals: sessionId },
@@ -143,7 +143,7 @@ function createSessionListStream(req: any, slugs: CollectionSlugs): Response {
 
       const interval = setInterval(async () => {
         try {
-          const scope = await agentChatWhere(req.payload, slugs, req.user.id)
+          const scope = await agentChatWhere({ payload: req.payload, user: req.user }, slugs)
           const recentMessages = await dbFind(req.payload, slugs.chatMessages, {
             where: scope,
             sort: '-createdAt',

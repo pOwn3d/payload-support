@@ -26,8 +26,8 @@ export function createSearchEndpoint(slugs: CollectionSlugs): Endpoint {
         }
 
         const [ticketScope, messageScope] = await Promise.all([
-          agentTicketWhere(payload, slugs, req.user.id),
-          agentLinkedWhere(payload, slugs, req.user.id),
+          agentTicketWhere(req, slugs),
+          agentLinkedWhere(req, slugs),
         ])
 
         const [ticketsRes, clientsRes, messagesRes, articlesRes] = await Promise.all([

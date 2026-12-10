@@ -59,12 +59,12 @@ export function createTicketFeedbackCollection(slugs: CollectionSlugs, options?:
       // Admins only — keeps feedback private from clients
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { allowUnlinked: true })) ?? true
       },
       update: () => false,
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { allowUnlinked: true })) ?? true
       },
     },
     fields: [

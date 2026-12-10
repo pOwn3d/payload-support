@@ -25,8 +25,9 @@ collections: generate and run a migration. The entries under *Changed* apply to 
   you call it with your own HTML, tags, attributes and URL schemes outside that list are dropped.
 - **Message and ticket-linked record access is aligned with team scoping.** With
   `SUPPORT_TEAM_SCOPING` enabled, collections and plugin endpoints now apply the same ticket scope
-  as the `tickets` collection. A split ticket keeps the team of its source. Without the variable,
-  nothing changes.
+  as the `tickets` collection, and a split ticket keeps the team of its source. Email logs, chat
+  sessions and client summaries are filtered through a list of values: past 30,000 entries they
+  show less rather than fail. Without the variable, nothing changes.
 
 ### Fixed
 

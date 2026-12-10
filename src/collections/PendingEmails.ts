@@ -17,15 +17,15 @@ export function createPendingEmailsCollection(slugs: CollectionSlugs): Collectio
     access: {
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { field: 'processedTicket', allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { field: 'processedTicket', allowUnlinked: true })) ?? true
       },
       update: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { field: 'processedTicket', allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { field: 'processedTicket', allowUnlinked: true })) ?? true
       },
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { field: 'processedTicket', allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { field: 'processedTicket', allowUnlinked: true })) ?? true
       },
       create: ({ req }) => {
         // Allow admin users or webhook calls with secret header

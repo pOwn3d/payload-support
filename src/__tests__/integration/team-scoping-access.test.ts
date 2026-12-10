@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import type { Endpoint, Payload } from 'payload'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { handleEndpoints, type Endpoint, type Payload } from 'payload'
 import { buildTestPayload } from './buildTestPayload'
 import { resolveSlugs } from '../../utils/slugs'
 import { createSearchEndpoint } from '../../endpoints/search'
@@ -18,6 +18,7 @@ import { createSplitTicketEndpoint } from '../../endpoints/split-ticket'
 import { createMergeTicketsEndpoint } from '../../endpoints/merge-tickets'
 import { createAdminChatGetEndpoint } from '../../endpoints/admin-chat'
 import { createAdminChatStreamEndpoint } from '../../endpoints/admin-chat-stream'
+import { MAX_BOUND_VALUES, agentChatWhere, agentClientSummaryWhere, agentTicketNumberWhere } from '../../utils/teamAccess'
 
 const PW = 'test-pw-12345'
 const slugs = resolveSlugs()
@@ -335,6 +336,129 @@ describe('writes outside the scope are refused', () => {
   })
 })
 
+describe('nested ticket filter', () => {
+  const find = (collection: string, where: Record<string, unknown>) =>
+    payload.find({ collection: collection as never, where: where as never, overrideAccess: false, user: asUser(agentA) as never, depth: 0 })
+
+  it('is not widened by a caller filter on the same relationship', async () => {
+    const hidden = await find('ticket-messages', { 'ticket.subject': { equals: `${TERM} subject b` } })
+    expect(hidden.docs).toEqual([])
+    const visible = await find('ticket-messages', { 'ticket.subject': { equals: `${TERM} subject a` } })
+    expect(visible.totalDocs).toBeGreaterThan(0)
+    expect([...new Set(ticketsOf(visible.docs as unknown as Row[]))]).toEqual(ids('a'))
+  })
+
+  it('counts and paginates visible records only', async () => {
+    // Ground truth read without access rules: every message but the other team's.
+    const expected = (await payload.count({ collection: 'ticket-messages', where: { ticket: { not_equals: tickets.b.id } }, overrideAccess: true })).totalDocs
+    const user = asUser(agentA) as never
+    const page = await payload.find({ collection: 'ticket-messages', overrideAccess: false, user, limit: 1, page: 2, depth: 0 })
+    expect(page.docs).toHaveLength(1)
+    expect(page.totalDocs).toBe(expected)
+    const count = await payload.count({ collection: 'ticket-messages', overrideAccess: false, user })
+    expect(count.totalDocs).toBe(expected)
+  })
+
+  it('applies to bulk updates and deletes', async () => {
+    const where = { ticket: { equals: tickets.b.id } }
+    const options = { collection: 'time-entries' as const, where, overrideAccess: false, user: asUser(agentA) as never }
+    expect((await payload.update({ ...options, data: { description: 'changed' } })).docs).toEqual([])
+    expect((await payload.delete(options)).docs).toEqual([])
+    const left = await payload.find({ collection: 'time-entries', where, overrideAccess: true })
+    expect(left.docs.map((d) => (d as unknown as Row).description)).toEqual(['work b'])
+  })
+
+  it('keeps records that carry no ticket visible', async () => {
+    const queued = await create('notification-queue', { client: clientB.id, title: 'no ticket' })
+    const pending = await create('pending-emails', { senderEmail: 'free@example.com', subject: 'no ticket', body: 'x', status: 'pending' })
+    try {
+      expect((await readAs(lonely, 'notification-queue')).map((r) => r.title)).toContain('no ticket')
+      expect((await readAs(lonely, 'pending-emails')).map((r) => r.subject)).toContain('no ticket')
+    } finally {
+      await payload.delete({ collection: 'notification-queue', id: queued.id as number, overrideAccess: true })
+      await payload.delete({ collection: 'pending-emails', id: pending.id as number, overrideAccess: true })
+    }
+  })
+})
+
+describe('scope resolution cost', () => {
+  it('resolves the scope once per request, whatever the number of access rules', async () => {
+    const { token } = await payload.login({ collection: 'users', data: { email: 'scope-a@example.com', password: PW } })
+    const find = vi.spyOn(payload.db, 'find')
+    const operation = vi.spyOn(payload, 'find')
+    try {
+      const response = await handleEndpoints({
+        config: payload.config,
+        request: new Request('http://localhost/api/access', { headers: { Authorization: `JWT ${token}` } }),
+      })
+      expect(response.status).toBe(200)
+      const reads = (slug: string) => find.mock.calls.filter(([args]) => args.collection === slug).length
+      expect(reads('support-teams')).toBe(1)
+      // One narrow read each for ticket numbers, chat sessions and clients.
+      expect(reads('tickets')).toBe(3)
+      // None of them goes through the collection operation and its hooks.
+      const hooked = operation.mock.calls.map(([args]) => String(args.collection))
+      expect(hooked).not.toContain('tickets')
+      expect(hooked).not.toContain('support-teams')
+    } finally {
+      find.mockRestore()
+      operation.mockRestore()
+    }
+  })
+
+  it('shows nothing rather than failing when an id list is too long to be bound', async () => {
+    const rows = Array.from({ length: MAX_BOUND_VALUES + 1 }, (_, i) => ({
+      id: i, ticketNumber: `N-${i}`, chatSession: `s-${i}`, client: i,
+    }))
+    const req = () => ({
+      user: { id: 1, collection: 'users' },
+      payload: {
+        db: { find: async ({ collection }: { collection: string }) => ({ docs: collection === 'tickets' ? rows : [] }) },
+      },
+    }) as never
+    expect(await agentTicketNumberWhere(req(), slugs)).toEqual({ ticketNumber: { exists: false } })
+    expect(await agentClientSummaryWhere(req(), slugs)).toEqual({ id: { equals: -1 } })
+    const chat = await agentChatWhere(req(), slugs)
+    expect(chat).toEqual({ id: { equals: -1 } })
+  })
+
+  it('reads the scope again on every poll of an open stream', async () => {
+    const abort = new AbortController()
+    const response = await call(createAdminChatStreamEndpoint(slugs), agentA, { query: '?session=session-none', signal: abort.signal })
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+    const readUntil = async (marker: string) => {
+      while (!received.includes(marker)) {
+        const { value, done } = await reader.read()
+        if (done) break
+        received += decoder.decode(value)
+      }
+    }
+    const say = (message: string) =>
+      create('chat-messages', { session: 'session-none', client: clientA.id, senderType: 'client', message })
+    const teamB = (await payload.find({ collection: 'support-teams', where: { name: { equals: 'Scope B' } }, overrideAccess: true })).docs[0]
+    const moveTo = (team: Id | null) =>
+      payload.update({ collection: 'tickets', id: tickets.none.id as number, data: { team } as never, overrideAccess: true })
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await say('before the move')
+    await readUntil('before the move')
+    try {
+      await moveTo(teamB.id)
+      await say('after the move')
+      await new Promise((resolve) => setTimeout(resolve, 4500))
+      abort.abort()
+      await readUntil('after the move')
+      expect(received).toContain('before the move')
+      expect(received).not.toContain('after the move')
+    } finally {
+      abort.abort()
+      await moveTo(null)
+    }
+  }, 20_000)
+})
+
 describe('team scoping disabled', () => {
   beforeAll(() => {
     delete process.env.SUPPORT_TEAM_SCOPING
@@ -352,5 +476,17 @@ describe('team scoping disabled', () => {
     const response = await call(createSearchEndpoint(slugs), lonely, { query: `?q=${TERM}%20message%20b` })
     const result = (await response.json()) as { messages: Array<{ ticketId: Id }> }
     expect(result.messages.map((m) => String(m.ticketId))).toContain(String(tickets.b.id))
+  })
+
+  it('splits a ticket without carrying its team over, as before', async () => {
+    const source = await create('tickets', { subject: 'split source', client: clientA.id, team: teamA.id, status: 'open', priority: 'normal' })
+    const message = await create('ticket-messages', {
+      ticket: source.id, body: 'to split off', authorType: 'client', authorClient: clientA.id, skipNotification: true,
+    })
+    const response = await call(createSplitTicketEndpoint(slugs), agentA, { body: { messageId: message.id } })
+    expect(response.status).toBe(200)
+    const { ticketId } = (await response.json()) as { ticketId: Id }
+    const split = (await payload.findByID({ collection: 'tickets', id: ticketId as number, depth: 0, overrideAccess: true })) as unknown as Row
+    expect(split.team ?? null).toBeNull()
   })
 })

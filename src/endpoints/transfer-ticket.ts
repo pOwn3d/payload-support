@@ -96,7 +96,7 @@ export function createTransferTicketEndpoint(slugs: CollectionSlugs, store?: Rat
         if (!isAdmin && !isOwner) {
           return Response.json({ error: 'Forbidden' }, { status: 403 })
         }
-        if (isAdmin && !(await agentCanSeeTicket(payload, slugs, req.user.id, ticketId))) {
+        if (isAdmin && !(await agentCanSeeTicket(req, slugs, ticketId))) {
           return Response.json({ error: 'Ticket introuvable' }, { status: 404 })
         }
 

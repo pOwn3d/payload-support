@@ -21,7 +21,7 @@ export function createSlaCheckEndpoint(slugs: CollectionSlugs): Endpoint {
         const now = new Date()
         const nowISO = now.toISOString()
 
-        const scope = await agentTicketWhere(payload, slugs, req.user.id)
+        const scope = await agentTicketWhere(req, slugs)
 
         const { docs: tickets } = await dbFind(payload, slugs.tickets, {
           where: withScope({

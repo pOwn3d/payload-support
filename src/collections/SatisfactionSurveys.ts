@@ -95,7 +95,7 @@ export function createSatisfactionSurveysCollection(slugs: CollectionSlugs): Col
       },
       read: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
-          return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+          return (await agentLinkedWhere(req, slugs, { allowUnlinked: true })) ?? true
         }
         if (req.user?.collection === slugs.supportClients) {
           return { client: { equals: req.user.id } }
@@ -105,7 +105,7 @@ export function createSatisfactionSurveysCollection(slugs: CollectionSlugs): Col
       update: () => false, // Surveys are immutable once submitted
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id, { allowUnlinked: true })) ?? true
+        return (await agentLinkedWhere(req, slugs, { allowUnlinked: true })) ?? true
       },
     },
     timestamps: true,

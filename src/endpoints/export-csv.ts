@@ -23,7 +23,7 @@ export function createExportCsvEndpoint(slugs: CollectionSlugs): Endpoint {
         let hasMore = true
         const allDocs: Array<Record<string, unknown>> = []
 
-        const scope = await agentTicketWhere(payload, slugs, req.user.id)
+        const scope = await agentTicketWhere(req, slugs)
 
         while (hasMore) {
           const batch = await dbFind(payload, slugs.tickets, {

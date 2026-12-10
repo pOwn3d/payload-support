@@ -579,7 +579,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
       create: ({ req }) => req.user?.collection === slugs.users || req.user?.collection === slugs.supportClients,
       read: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
-          return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+          return (await agentLinkedWhere(req, slugs)) ?? true
         }
         if (req.user?.collection === slugs.supportClients) {
           // Constrain to tickets the client owns or collaborates on, then filter
@@ -600,7 +600,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
       },
       update: async ({ req }) => {
         if (req.user?.collection === slugs.users) {
-          return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+          return (await agentLinkedWhere(req, slugs)) ?? true
         }
         if (req.user?.collection === slugs.supportClients) {
           return { and: [{ authorClient: { equals: req.user.id } } as Where, { authorType: { equals: 'client' } } as Where] }
@@ -609,7 +609,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
       },
       delete: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
-        return (await agentLinkedWhere(req.payload, slugs, req.user.id)) ?? true
+        return (await agentLinkedWhere(req, slugs)) ?? true
       },
     },
     timestamps: true,
