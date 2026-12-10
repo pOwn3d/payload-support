@@ -76,6 +76,9 @@ const NOTHING: Where = { id: { equals: NO_ID } }
  */
 export const MAX_BOUND_VALUES = 30_000
 
+/** Same limit for client ids: Payload binds each value of a relationship twice. */
+export const MAX_CLIENT_IDS = 15_000
+
 const orNone = (ids: Id[]): Id[] => (ids.length > 0 ? [...ids] : [NO_ID])
 
 /** Alternatives matching a ticket of the agent's teams, or a team-less one. */
@@ -152,6 +155,20 @@ export async function agentChatWhere(req: ScopeReq, slugs: CollectionSlugs): Pro
 }
 
 /**
+ * Satisfaction surveys: a ticket survey carries its ticket, a live-chat one only
+ * its session. Past the list limit, the surveys that name a session are left out.
+ */
+export async function agentSurveyWhere(req: ScopeReq, slugs: CollectionSlugs): Promise<Where | undefined> {
+  const linked = await agentLinkedWhere(req, slugs, { allowUnlinked: true })
+  if (!linked) return undefined
+  const sessions = await hiddenTicketValues(req, slugs, 'chatSession')
+  if (sessions.length === 0) return linked
+  const noSession: Where = { chatSession: { exists: false } }
+  if (sessions.length > MAX_BOUND_VALUES) return { and: [linked, noSession] }
+  return { and: [linked, { or: [noSession, { chatSession: { not_in: [...sessions] } }] }] }
+}
+
+/**
  * Per-client digests are built from the whole ticket history of a client, so
  * they are only visible when none of that history is outside the agent's scope.
  */
@@ -159,11 +176,11 @@ export async function agentClientSummaryWhere(req: ScopeReq, slugs: CollectionSl
   if (!isTeamScopingEnabled()) return undefined
   const clients = await hiddenTicketValues(req, slugs, 'client')
   if (clients.length === 0) return undefined
-  if (clients.length > MAX_BOUND_VALUES) return { ...NOTHING }
+  if (clients.length > MAX_CLIENT_IDS) return { ...NOTHING }
   return { client: { not_in: [...clients] } }
 }
 
-export async function agentCanSeeClientHistory(req: ScopeReq, slugs: CollectionSlugs, clientId: Id): Promise<boolean> {
+export async function agentCanSeeClientHistory(req: ScopeReq, slugs: CollectionSlugs, clientId: number): Promise<boolean> {
   if (!isTeamScopingEnabled()) return true
   const hidden = await hiddenTicketValues(req, slugs, 'client')
   return !hidden.some((id) => String(id) === String(clientId))

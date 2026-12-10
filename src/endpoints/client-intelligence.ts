@@ -23,6 +23,17 @@ function getModel(aiSettings: SupportSettings['ai']): string {
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
 
 /**
+ * Reads the client id once, as a plain positive integer, so that the access
+ * check and the queries work on the same value. `null` for anything else.
+ */
+function parseClientId(value: unknown): number | null {
+  const text = typeof value === 'number' ? String(value) : value
+  if (typeof text !== 'string' || !/^[1-9]\d*$/.test(text)) return null
+  const id = Number(text)
+  return Number.isSafeInteger(id) ? id : null
+}
+
+/**
  * GET /api/support/client-intelligence?clientId=X
  * Returns cached summary or generates a new one.
  *
@@ -39,8 +50,10 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       }
       const payload = req.payload
       const url = new URL(req.url || '', 'http://localhost')
-      const clientId = url.searchParams.get('clientId')
-      if (!clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
+      const rawClientId = url.searchParams.get('clientId')
+      if (!rawClientId) return Response.json({ error: 'clientId required' }, { status: 400 })
+      const clientId = parseClientId(rawClientId)
+      if (clientId === null) return Response.json({ error: 'Invalid clientId' }, { status: 400 })
       if (!(await agentCanSeeClientHistory(req, slugs, clientId))) {
         return Response.json({ error: 'Client not found' }, { status: 404 })
       }
@@ -48,7 +61,7 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       // Check cache
       const existing = await payload.find({
         collection: 'client-summaries',
-        where: { client: { equals: Number(clientId) } },
+        where: { client: { equals: clientId } },
         limit: 1,
         depth: 0,
         overrideAccess: true,
@@ -80,8 +93,9 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       }
       const payload = req.payload
       const body = await req.json?.() || {}
-      const clientId = body.clientId
-      if (!clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
+      if (!body.clientId) return Response.json({ error: 'clientId required' }, { status: 400 })
+      const clientId = parseClientId(body.clientId)
+      if (clientId === null) return Response.json({ error: 'Invalid clientId' }, { status: 400 })
       if (!(await agentCanSeeClientHistory(req, slugs, clientId))) {
         return Response.json({ error: 'Client not found' }, { status: 404 })
       }
@@ -89,7 +103,7 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
       // Find existing to update
       const existing = await payload.find({
         collection: 'client-summaries',
-        where: { client: { equals: Number(clientId) } },
+        where: { client: { equals: clientId } },
         limit: 1,
         depth: 0,
         overrideAccess: true,
@@ -112,7 +126,7 @@ export function createClientIntelligenceEndpoint(slugs: CollectionSlugs, store?:
 
 async function generateSummary(
   payload: any,
-  clientId: string,
+  clientId: number,
   slugs: CollectionSlugs,
   existingId?: number | string,
 ) {
@@ -124,7 +138,7 @@ async function generateSummary(
   // 1. Fetch client info
   const client = await payload.findByID({
     collection: slugs.supportClients,
-    id: Number(clientId),
+    id: clientId,
     depth: 0,
     overrideAccess: true,
   })
@@ -135,7 +149,7 @@ async function generateSummary(
   // 2. Fetch all tickets for this client
   const tickets = await payload.find({
     collection: slugs.tickets,
-    where: { client: { equals: Number(clientId) } },
+    where: { client: { equals: clientId } },
     sort: '-createdAt',
     limit: 50,
     depth: 0,
@@ -169,7 +183,7 @@ async function generateSummary(
   try {
     const surveys = await payload.find({
       collection: slugs.satisfactionSurveys || 'satisfaction-surveys',
-      where: { client: { equals: Number(clientId) } },
+      where: { client: { equals: clientId } },
       limit: 50,
       depth: 0,
       overrideAccess: true,
@@ -237,7 +251,7 @@ Sois factuel. Ne dépasse pas 5 items par tableau. Réponds UNIQUEMENT avec le J
 
   // 8. Save to DB
   const data = {
-    client: Number(clientId),
+    client: clientId,
     clientName,
     summary: parsed.summary || 'Résumé non disponible',
     recurringTopics: parsed.recurringTopics || [],
