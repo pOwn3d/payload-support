@@ -10,6 +10,11 @@ import { useFeatures } from '../../components/TicketConversation/hooks/useFeatur
 import { computeSlaState, formatSlaRemaining } from '../shared/sla'
 import { useTranslation } from '../../components/TicketConversation/hooks/useTranslation'
 import { DATE_LOCALE } from '../shared/dateLocale'
+import {
+  decideSave, elapsedSeconds, heartbeat, idleTimer, isSupersededByOtherTimer, loadTimer,
+  postTimeEntry, releaseActive, saveTimer, startExclusive, stopOwnTimer, timerOutcomeMessage, type TimerState,
+} from '../shared/timer'
+import { TimerOverCapConfirm } from '../shared/TimerOverCapConfirm'
 import s from '../../styles/TicketDetail.module.scss'
 import type { Message, ClientInfo, TimeEntry, ActivityEntry } from './types'
 import { ALIASES, STATUS_STYLE } from './constants'
@@ -79,17 +84,19 @@ const [clientTyping, setClientTyping] = useState(false)
   // Client Intelligence
   const [clientSummary, setClientSummary] = useState<{ id?: string | number; summary: string; recurringTopics?: { topic: string; count: number }[]; keyFacts?: string[]; nextActions?: Array<{ id?: string; label: string; priority?: 'now' | 'today' | 'this-week'; done?: boolean }> } | null>(null)
   const [summaryLoading, setSummaryLoading] = useState(false)
-  const [timerRunning, setTimerRunning] = useState(() => {
-    if (typeof window === 'undefined' || !ticketId) return false
-    return localStorage.getItem(`timer-run-${ticketId}`) === '1'
-  })
-  const [timerSeconds, setTimerSeconds] = useState(() => {
-    if (typeof window === 'undefined' || !ticketId) return 0
-    const s = Number(localStorage.getItem(`timer-sec-${ticketId}`) || 0)
-    const t = Number(localStorage.getItem(`timer-ts-${ticketId}`) || 0)
-    const running = localStorage.getItem(`timer-run-${ticketId}`) === '1'
-    return running && t ? s + Math.floor((Date.now() - t) / 1000) : s
-  })
+  // Timer: start timestamp + accumulated ms (views/shared/timer.ts). `timerTick`
+  // only forces a re-render; the displayed duration is always derived from the clock.
+  const [timer, setTimer] = useState<TimerState>(idleTimer)
+  const [, setTimerTick] = useState(0)
+  const [timerPending, setTimerPending] = useState<number | null>(null)
+  const [timerError, setTimerError] = useState('')
+  // The ref blocks a second click before React has re-rendered the disabled buttons.
+  const [timerSending, setTimerSending] = useState(false)
+  const timerSendingRef = useRef(false)
+  const timerStateRef = useRef<TimerState>(timer)
+  timerStateRef.current = timer
+  const timerRunning = timer.running
+  const timerSeconds = elapsedSeconds(timer, Date.now())
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Presence / collision detection
@@ -226,26 +233,50 @@ const [clientTyping, setClientTyping] = useState(false)
       }).catch(() => {})
   }, [messages.length, features.ai]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { threadEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages.length])
-  useEffect(() => { // Timer with localStorage persistence
-    if (timerRunning) {
-      localStorage.setItem(`timer-run-${ticketId}`, '1')
-      localStorage.setItem(`timer-ts-${ticketId}`, String(Date.now()))
-      localStorage.setItem(`timer-sec-${ticketId}`, String(timerSeconds))
-      timerRef.current = setInterval(() => {
-        setTimerSeconds((p) => {
-          const next = p + 1
-          localStorage.setItem(`timer-sec-${ticketId}`, String(next))
-          localStorage.setItem(`timer-ts-${ticketId}`, String(Date.now()))
-          return next
-        })
-      }, 1000)
-    } else {
-      localStorage.setItem(`timer-run-${ticketId}`, '0')
-      localStorage.setItem(`timer-sec-${ticketId}`, String(timerSeconds))
-      if (timerRef.current) clearInterval(timerRef.current)
+  const commitTimer = useCallback((next: TimerState) => {
+    timerStateRef.current = next
+    setTimer(next)
+    if (ticketId) saveTimer(localStorage, ticketId, next)
+  }, [ticketId])
+  const stopTimerInterval = useCallback(() => {
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null }
+  }, [])
+  const pauseCurrentTimer = useCallback(() => {
+    stopTimerInterval()
+    if (!ticketId) return
+    const stopped = stopOwnTimer(localStorage, ticketId, timerStateRef.current, Date.now())
+    timerStateRef.current = stopped
+    setTimer(stopped)
+  }, [ticketId, stopTimerInterval])
+  const startCurrentTimer = () => {
+    if (!ticketId || timerStateRef.current.running) return
+    setTimerError('')
+    // The duration waiting for confirmation is about to change.
+    setTimerPending(null)
+    const started = startExclusive(localStorage, ticketId, timerStateRef.current, Date.now())
+    timerStateRef.current = started
+    setTimer(started)
+    stopTimerInterval()
+    timerRef.current = setInterval(() => {
+      // Another ticket took over the single active timer: pause this one.
+      if (isSupersededByOtherTimer(localStorage, ticketId)) { pauseCurrentTimer(); return }
+      commitTimer(heartbeat(timerStateRef.current, Date.now()))
+      setTimerTick((n) => n + 1)
+    }, 1000)
+  }
+  // Restore the saved timer of this ticket (frozen if the page was left with it running).
+  useEffect(() => {
+    if (!ticketId) return
+    const restored = loadTimer(localStorage, ticketId)
+    timerStateRef.current = restored
+    setTimer(restored)
+    setTimerPending(null)
+    return () => {
+      stopTimerInterval()
+      // Leaving the page or switching ticket pauses the timer, it never keeps counting.
+      if (timerStateRef.current.running) stopOwnTimer(localStorage, ticketId, timerStateRef.current, Date.now())
     }
-    return () => { if (timerRef.current) clearInterval(timerRef.current) }
-  }, [timerRunning, ticketId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ticketId, stopTimerInterval])
 
   // ─── PRESENCE / COLLISION DETECTION ───
   useEffect(() => {
@@ -481,9 +512,30 @@ const [clientTyping, setClientTyping] = useState(false)
     } catch {} finally { setAiRewriting(false) }
   }
 
+  const submitTimerEntry = async (minutes: number, confirmed: boolean) => {
+    if (!ticketId || timerSendingRef.current) return
+    timerSendingRef.current = true
+    setTimerSending(true)
+    setTimerError('')
+    // postTimeEntry never throws, so the guard is always released.
+    const outcome = await postTimeEntry(fetch, { ticketId, minutes, description: 'Timer', now: new Date(), confirmed })
+    timerSendingRef.current = false
+    setTimerSending(false)
+    if (outcome === 'sent') {
+      stopTimerInterval()
+      commitTimer(idleTimer())
+      releaseActive(localStorage, ticketId)
+      setTimerPending(null)
+      fetchAll()
+    } else {
+      setTimerError(timerOutcomeMessage(outcome))
+    }
+  }
   const handleTimerSave = async () => {
-    if (!ticketId || timerSeconds < 60) return
-    try { await fetch('/api/time-entries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ticket: Number(ticketId), duration: Math.round(timerSeconds / 60), date: new Date().toISOString(), description: 'Timer' }) }); setTimerSeconds(0); setTimerRunning(false); fetchAll() } catch {}
+    const decision = decideSave(elapsedSeconds(timerStateRef.current, Date.now()))
+    if (decision.kind === 'none') return
+    if (decision.kind === 'confirm') { setTimerPending(decision.minutes); return }
+    await submitTimerEntry(decision.minutes, false)
   }
 
   const handleApplyMacro = async (macroId: number) => {
@@ -1083,14 +1135,24 @@ const [clientTyping, setClientTyping] = useState(false)
                   {String(Math.floor(timerSeconds / 60)).padStart(2, '0')}:{String(timerSeconds % 60).padStart(2, '0')}
                 </span>
                 {!timerRunning ? (
-                  <button className={s.timerBtn} onClick={() => setTimerRunning(true)} aria-label={t('detail.timerStart')}>{timerSeconds > 0 ? '▶' : '▶ Go'}</button>
+                  <button className={s.timerBtn} onClick={startCurrentTimer} aria-label={t('detail.timerStart')}>{timerSeconds > 0 ? '▶' : '▶ Go'}</button>
                 ) : (
-                  <button className={`${s.timerBtn} ${s.timerBtnRunning}`} onClick={() => setTimerRunning(false)} aria-label={t('detail.timerPause')}>⏸ Pause</button>
+                  <button className={`${s.timerBtn} ${s.timerBtnRunning}`} onClick={pauseCurrentTimer} aria-label={t('detail.timerPause')}>⏸ Pause</button>
                 )}
                 {timerSeconds >= 60 && !timerRunning && (
-                  <button className={`${s.timerBtn} ${s.timerBtnGhost}`} onClick={() => { handleTimerSave(); localStorage.removeItem(`timer-sec-${ticketId}`); localStorage.removeItem(`timer-run-${ticketId}`) }} aria-label={t('detail.timerSave')}>💾 {Math.round(timerSeconds / 60)}m</button>
+                  <button className={`${s.timerBtn} ${s.timerBtnGhost}`} onClick={handleTimerSave} disabled={timerSending} aria-label={t('detail.timerSave')}>💾 {Math.round(timerSeconds / 60)}m</button>
                 )}
               </div>
+              {timerPending !== null && (
+                <TimerOverCapConfirm
+                  minutes={timerPending}
+                  busy={timerSending}
+                  onConfirm={() => submitTimerEntry(timerPending, true)}
+                  onSaveManual={(m) => submitTimerEntry(m, true)}
+                  onCancel={() => setTimerPending(null)}
+                />
+              )}
+              {timerError && <p role="alert" style={{ color: '#b91c1c', fontSize: 12, margin: '4px 0' }}>{timerError}</p>}
               {/* Progress bar (tt__bar maquette) — full = 120 min reference */}
               <div className={s.timerBar} aria-hidden>
                 <div className={s.timerBarFill} style={{ width: `${Math.min(100, ((totalMin + Math.floor(timerSeconds / 60)) / 120) * 100)}%` }} />
