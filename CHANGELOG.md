@@ -4,10 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three
-collections: generate and run a migration. The entries under *Changed* apply to every install.
+collections: generate and run a migration. The team scoping entry applies only with
+`SUPPORT_TEAM_SCOPING`; the other entries under *Changed* and *Fixed* apply to every install.
 
 ### Added
 
@@ -23,22 +24,36 @@ collections: generate and run a migration. The entries under *Changed* apply to 
 
 - `emailRichContent` now runs its input through the same allow-list as stored message bodies. If
   you call it with your own HTML, tags, attributes and URL schemes outside that list are dropped.
-- **Message and ticket-linked record access is aligned with team scoping.** With
-  `SUPPORT_TEAM_SCOPING` enabled, collections and plugin endpoints now apply the same ticket scope
-  as the `tickets` collection, and a split ticket keeps the team of its source. Email logs, chat
-  messages, satisfaction surveys and client summaries are filtered through a list of values: past
-  30,000 entries (15,000 clients for client summaries) these lists show less. Without the variable,
-  team scoping changes nothing.
+- **Team scoping now also covers messages and most records attached to a ticket.** With
+  `SUPPORT_TEAM_SCOPING` enabled, reading, updating and deleting them, and several plugin endpoints,
+  follow the ticket scope of the tickets collection, and a split ticket keeps the team of its
+  source. Not every collection, action or aggregate is scoped: use it to organise work between
+  trusted staff, not to isolate them from each other. Without the variable, team scoping changes
+  nothing.
 - `/support/client-intelligence` takes `clientId` as a plain positive integer and answers 400 to
   any other form.
+- The ticket timer runs on one ticket at a time: starting it pauses the one running elsewhere.
+- Saving a timer longer than 4 hours asks for confirmation, and lets you type the real duration.
+  A timer over 4 hours left unsaved by an earlier version is discarded: save it before upgrading.
 
 ### Fixed
 
+- The ticket timer no longer counts the time after its page was left or closed: it is paused, or
+  frozen at its last sign of life when restored. A computer put to sleep with the page still open is
+  **still counted**: check the duration before saving.
 - Code blocks in a message no longer decode an HTML entity twice.
 - `emailRichContent` no longer rewrites a `src="/…"` written in the message text, and keeps tags
   whole around code blocks.
 - A Google sign-in callback with a malformed `state` answers `state_mismatch` instead of an error 500.
 - Two-factor codes are drawn uniformly over the six-digit range.
+
+### Development
+
+Peer and runtime dependencies are unchanged.
+
+- The repository builds and tests against Payload 3.94.2 and Next 16.5, and transitive packages are
+  raised to clear high and critical audit advisories.
+- The stale `package-lock.json` is removed: pnpm is the only lockfile.
 
 ## [6.0.5] - 2026-09-29
 
