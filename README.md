@@ -99,7 +99,7 @@ pnpm add payload@^3.79.1 @payloadcms/next@^3.79.1 next@^15.2.9 react@^19 react-d
   and `getFieldsToSign` from the `payload` barrel, and a missing named export fails the whole
   `payload.config.ts` rather than just that endpoint, but both have been exported since 3.37 and
   every symbol this package imports was verified present in 3.79.1. CI builds and tests against
-  the 3.88 line; 3.79.1 to 3.87 are permitted on that verification, not on a test run.
+  3.94.2; the rest of the range from 3.79.1 up is permitted on that verification, not on a test run.
 - `@payloadcms/next` and `next` — the 13 admin views are registered unless you pass
   `skipViews: true`, and each imports `DefaultTemplate` from `@payloadcms/next/templates` plus
   `next/navigation` / `next/link` statically. Both are already present in any Payload 3 admin app.
