@@ -21,6 +21,7 @@ import { ALIASES, STATUS_STYLE } from './constants'
 import { timeAgo, dateLabel } from './helpers'
 import { RewriteDropdown } from './RewriteDropdown'
 import { NextActionItem } from './NextActionItem'
+import { attachedFiles, uploadAttachments } from '../../portal/attachmentUpload'
 
 export const TicketDetailClient: React.FC = () => {
   const { t } = useTranslation()
@@ -364,27 +365,23 @@ const [clientTyping, setClientTyping] = useState(false)
     setSending(true)
     try {
       // #5 — Upload pending files first
-      const uploadedLinks: string[] = []
-      for (const file of pendingFiles) {
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('_payload', JSON.stringify({ alt: file.name }))
-        try {
-          const ur = await fetch('/api/media', { method: 'POST', credentials: 'include', body: formData })
-          if (ur.ok) {
-            const ud = await ur.json()
-            if (ud.doc?.url) uploadedLinks.push(`[${ud.doc.filename || file.name}](${ud.doc.url})`)
-          }
-        } catch { /* silent */ }
+      let attachments
+      try {
+        attachments = await uploadAttachments(pendingFiles)
+      } catch (err) {
+        // Keep the draft: nothing leaves without its files.
+        alert(err instanceof Error ? err.message : String(err))
+        return
       }
-      const finalBody = uploadedLinks.length > 0 ? `${replyBody.trim()}\n\n${uploadedLinks.join('\n')}` : (replyBody.trim() || '[Contenu enrichi]')
-      const finalHtml = uploadedLinks.length > 0 ? `${replyHtml || replyBody.trim()}<br/><br/>${uploadedLinks.map((l) => l.replace(/\[(.+?)\]\((.+?)\)/g, '<a href="$2">$1</a>')).join('<br/>')}` : (replyHtml || undefined)
+      const finalBody = replyBody.trim() || '[Contenu enrichi]'
+      const finalHtml = replyHtml || undefined
 
       const res = await fetch('/api/ticket-messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({
           ticket: Number(ticketId),
           body: finalBody,
           ...(finalHtml ? { bodyHtml: finalHtml } : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
           authorType: sendAsClient ? 'client' : 'admin',
           ...(sendAsClient && client ? { authorClient: client.id } : {}),
           ...(fromAlias && !sendAsClient ? { fromAlias } : {}),
@@ -780,9 +777,7 @@ const [clientTyping, setClientTyping] = useState(false)
                       )}
                       {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                         <div className={s.attachments}>
-                          {msg.attachments.map((att, i) => {
-                            const file = typeof att.file === 'object' ? att.file : null
-                            if (!file) return null
+                          {attachedFiles(msg.attachments).map((file, i) => {
                             return (file.mimeType || '').startsWith('image/')
                               ? <a key={i} href={file.url || '#'} target="_blank" rel="noopener noreferrer"><img src={file.url || ''} alt={file.filename || t('detail.file')} className={s.attachmentImg} /></a>
                               : <a key={i} href={file.url || '#'} target="_blank" rel="noopener noreferrer" className={s.attachmentFile}>PJ {file.filename || 'Fichier'}</a>

@@ -1,5 +1,6 @@
 export interface Attachment {
-  file: { id: number; url?: string; filename?: string; mimeType?: string; sizes?: Record<string, { url?: string }> } | number
+  uploads?: Array<{ id: number; url?: string; filename?: string; mimeType?: string; sizes?: Record<string, { url?: string }> } | number>
+  file?: { id: number; url?: string; filename?: string; mimeType?: string; sizes?: Record<string, { url?: string }> } | number
 }
 
 export interface Message {

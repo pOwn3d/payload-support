@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+**Breaking.** Needs a database migration and an updated portal copy, unless `collectionSlugs.media`
+points at your own collection: see *Upgrading from 6.x* in the README.
+
+### Added
+
+- `ticket-attachments` collection: private storage for the files of messages and pending emails,
+  with the `attachments` option, `collectionSlugs.media` / `collectionSlugs.attachments`, and
+  `GET /support/attachment-target`.
+- `copyLegacyAttachments()` and `scripts/copy-attachments.mjs` to copy existing attachments
+  (dry run by default, nothing is deleted).
+
+### Changed
+
+- New files are referenced in `attachments[].uploads`; `attachments[].file` is kept for older rows.
+- Attachments record who uploaded them; message writes and account deletion follow that ownership.
+- An upload that fails now stops the message instead of sending it without the file.
+
+### Fixed
+
+- Files added to a reply in the ticket view are attachments of the message, not links in its text.
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three

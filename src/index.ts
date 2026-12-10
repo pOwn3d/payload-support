@@ -20,6 +20,8 @@ export { DEFAULT_FEATURES } from './types'
 
 // Utils
 export { resolveSlugs, DEFAULT_SLUGS } from './utils/slugs'
+export { copyLegacyAttachments } from './utils/copyAttachments'
+export type { CopyAttachmentsResult } from './utils/copyAttachments'
 export type { CollectionSlugs } from './utils/slugs'
 export { readSupportSettings, readSupportSettingsState, readUserPrefs, DEFAULT_SETTINGS, DEFAULT_USER_PREFS } from './utils/readSettings'
 export type { SupportSettings, SupportSettingsState, UserPrefs } from './utils/readSettings'

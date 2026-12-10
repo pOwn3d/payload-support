@@ -13,6 +13,9 @@ import { queueClientNotification } from '../utils/notificationQueue'
 import { sendPushToUser } from '../utils/push'
 import { dbFind, dbCreate, dbFindByID } from '../utils/db'
 import { agentLinkedWhere } from '../utils/teamAccess'
+import { attachmentsField } from './attachmentsField'
+import { createCheckAttachmentOwner, createLinkAttachmentsToTicket } from '../utils/attachmentHooks'
+import { usesSupportAttachments } from '../utils/attachments'
 
 /**
  * Cross-tenant write guard for support-clients.
@@ -158,6 +161,9 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
               emailParagraph(`Bonjour <strong>${escapeHtml(client.firstName || '')}</strong>,`),
               emailParagraph(`Notre equipe a apporte une reponse a votre ticket <strong>${escapeHtml(ticketNumber)}</strong> — <em>${escapeHtml(subject)}</em>.`),
               rawContent,
+              ...(doc.attachments?.length
+                ? [emailParagraph(`Pièce(s) jointe(s) : ${doc.attachments.length}, à consulter dans votre espace support.`)]
+                : []),
               emailButton('Consulter le ticket', portalUrl),
               emailParagraph('<span style="font-size: 13px; color: #6b7280;">Vous pouvez egalement repondre directement a cet email. Votre message sera automatiquement ajoute au ticket.</span>'),
               emailTrackingPixel(ticketId, doc.id),
@@ -524,10 +530,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
           },
         ],
       },
-      {
-        name: 'attachments', type: 'array', label: 'Pieces jointes',
-        fields: [{ name: 'file', type: 'upload', relationTo: slugs.media, required: true, label: 'Fichier' }],
-      },
+      attachmentsField(slugs, 'Pieces jointes'),
       {
         name: 'fromAlias',
         type: 'text',
@@ -561,9 +564,10 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
       ] : []),
     ],
     hooks: {
-      beforeChange: [createRestrictClientTicketTarget(slugs), createSanitizeMessageHtml(), createResolveMentions(slugs), createAssignAuthor(slugs)],
+      beforeChange: [createRestrictClientTicketTarget(slugs), createCheckAttachmentOwner(slugs), createSanitizeMessageHtml(), createResolveMentions(slugs), createAssignAuthor(slugs)],
       afterChange: [
         ...(options?.capabilities?.sms ? [createSmsNotification(slugs, options.capabilities.sms)] : []),
+        ...(usesSupportAttachments(slugs) ? [createLinkAttachmentsToTicket(slugs)] : []),
         createAutoUpdateStatus(slugs),
         createNotifyClient(slugs),
         createTrackFirstResponse(slugs),

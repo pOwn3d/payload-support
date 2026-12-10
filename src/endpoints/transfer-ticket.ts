@@ -1,5 +1,6 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { attachedFiles } from '../portal/attachmentUpload'
 import { handleAuthError, AuthError } from '../utils/auth'
 import { escapeHtml, emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
@@ -177,10 +178,8 @@ export function createTransferTicketEndpoint(slugs: CollectionSlugs, store?: Rat
 
           let attachmentsHtml = ''
           if (includeAttachments && Array.isArray(m.attachments) && m.attachments.length > 0) {
-            const items = m.attachments
-              .map((a: any) => {
-                const f = a?.file
-                if (!f || typeof f !== 'object') return ''
+            const items = attachedFiles<any>(m.attachments)
+              .map((f) => {
                 const url = f.url ? (f.url.startsWith('http') ? f.url : `${baseUrl}${f.url}`) : ''
                 const name = f.filename || f.title || 'pièce jointe'
                 if (!url) return `<li>${escapeHtml(name)} (lien indisponible)</li>`

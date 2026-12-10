@@ -1,25 +1,89 @@
-import type { Endpoint } from 'payload'
+import type { Endpoint, PayloadRequest } from 'payload'
 import { commitTransaction, initTransaction, killTransaction } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { FIXED_SLUGS } from '../utils/slugs'
 import { requireClient, handleAuthError } from '../utils/auth'
 import { dbFind, dbDelete } from '../utils/db'
+import { attachmentRefs, attachmentTarget, recordsOwner, usesSupportAttachments } from '../utils/attachments'
 
-interface AttachmentRow {
-  file?: number | string | { id?: number | string } | null
-}
+type Id = number | string
 
-/** Collect the media ids referenced by an `attachments` array field. */
-function collectAttachmentIds(
-  docs: Array<{ attachments?: AttachmentRow[] | null }>,
-  into: Set<number | string>,
+/** Candidate files, per collection. */
+type Candidates = Map<string, Set<Id>>
+
+function collectAttachments(
+  docs: Array<{ attachments?: unknown }>,
+  slugs: CollectionSlugs,
+  into: Candidates,
 ): void {
   for (const doc of docs) {
-    for (const attachment of doc.attachments ?? []) {
-      const file = attachment?.file
-      const id = file != null && typeof file === 'object' ? file.id : file
-      if (id != null) into.add(id)
+    for (const ref of attachmentRefs(doc.attachments, slugs)) {
+      if (!into.has(ref.collection)) into.set(ref.collection, new Set())
+      into.get(ref.collection)!.add(ref.id)
     }
+  }
+}
+
+/**
+ * Deletes, among the candidates, the files that belong to this account and that
+ * nothing left in the support desk points at. A file with no recorded owner is
+ * only removed from the plugin's own collection, which holds nothing else: in a
+ * shared collection it may be anything, so it stays.
+ */
+async function deleteOwnFiles(
+  req: PayloadRequest,
+  slugs: CollectionSlugs,
+  clientId: Id,
+  candidates: Candidates,
+): Promise<void> {
+  const payload = req.payload
+  const registered = payload.collections as Record<string, unknown>
+  let kept = 0
+
+  for (const [collection, ids] of candidates) {
+    if (!registered[collection]) continue
+    const field = collection === slugs.media ? 'file' : 'uploads'
+    const dedicated = usesSupportAttachments(slugs) && collection === slugs.attachments
+    const ownable = recordsOwner(payload, collection, slugs)
+
+    for (const id of ids) {
+      const found = await dbFind<{ client?: unknown }>(payload, collection, {
+        where: { id: { equals: id } },
+        limit: 1,
+        depth: 0,
+        overrideAccess: true,
+        req,
+      })
+      const doc = found.docs[0]
+      if (!doc) continue
+      const raw = ownable ? doc.client : null
+      const owner = raw && typeof raw === 'object' ? (raw as { id?: Id }).id : (raw as Id | null | undefined)
+      if (owner === null || owner === undefined ? !dedicated : String(owner) !== String(clientId)) {
+        kept++
+        continue
+      }
+
+      let referenced = false
+      for (const holder of [slugs.ticketMessages, slugs.pendingEmails]) {
+        if (!registered[holder]) continue
+        const { totalDocs } = await payload.count({
+          collection: holder as never,
+          where: { [`attachments.${field}`]: { equals: id } },
+          overrideAccess: true,
+          req,
+        })
+        if (totalDocs > 0) referenced = true
+      }
+      if (referenced) continue
+
+      await dbDelete(payload, collection, { id, overrideAccess: true, req })
+    }
+  }
+
+  if (kept > 0) {
+    payload.logger?.warn(
+      `[delete-account] ${kept} attached file(s) have no owner matching account ${clientId} and were kept: review them.`,
+    )
   }
 }
 
@@ -97,13 +161,12 @@ export function createDeleteAccountEndpoint(slugs: CollectionSlugs): Endpoint {
 
           const ticketIds = tickets.docs.map((t) => t.id)
 
-          // 2. Uploaded files. They live in the HOST's media collection, so
-          // their ids have to be gathered before the rows that reference them
-          // are gone.
-          const attachmentIds = new Set<number | string>()
+          // 2. Uploaded files: their ids have to be gathered before the rows
+          // that reference them are gone.
+          const candidates: Candidates = new Map()
 
           if (ticketIds.length > 0) {
-            const messages = await dbFind<{ attachments?: AttachmentRow[] | null }>(
+            const messages = await dbFind<{ attachments?: unknown }>(
               payload,
               slugs.ticketMessages,
               {
@@ -114,11 +177,11 @@ export function createDeleteAccountEndpoint(slugs: CollectionSlugs): Endpoint {
                 req,
               },
             )
-            collectAttachmentIds(messages.docs, attachmentIds)
+            collectAttachments(messages.docs, slugs, candidates)
           }
 
           if (isRegistered(slugs.pendingEmails)) {
-            const pendingEmails = await dbFind<{ attachments?: AttachmentRow[] | null }>(
+            const pendingEmails = await dbFind<{ attachments?: unknown }>(
               payload,
               slugs.pendingEmails,
               {
@@ -129,7 +192,24 @@ export function createDeleteAccountEndpoint(slugs: CollectionSlugs): Endpoint {
                 req,
               },
             )
-            collectAttachmentIds(pendingEmails.docs, attachmentIds)
+            collectAttachments(pendingEmails.docs, slugs, candidates)
+          }
+
+          // Files this account uploaded that no message ended up carrying.
+          const target = attachmentTarget(slugs)
+          if (isRegistered(target.collection) && recordsOwner(payload, target.collection, slugs)) {
+            const owned = await dbFind(payload, target.collection, {
+              where: { client: { equals: clientId } },
+              limit: 10000,
+              depth: 0,
+              overrideAccess: true,
+              req,
+            })
+            collectAttachments(
+              [{ attachments: owned.docs.map((doc) => ({ [target.field]: target.field === 'file' ? doc.id : [doc.id] })) }],
+              slugs,
+              candidates,
+            )
           }
 
           // 3. Rows that point at one of those tickets. They must go BEFORE
@@ -220,13 +300,7 @@ export function createDeleteAccountEndpoint(slugs: CollectionSlugs): Endpoint {
           }
 
           // 7. The uploaded files themselves.
-          for (const id of isRegistered(slugs.media) ? attachmentIds : []) {
-            await dbDelete(payload, slugs.media, {
-              id,
-              overrideAccess: true,
-              req,
-            })
-          }
+          await deleteOwnFiles(req, slugs, clientId!, candidates)
 
           // 8. The account.
           await dbDelete(payload, slugs.supportClients, {

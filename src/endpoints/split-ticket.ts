@@ -1,5 +1,6 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { copyAttachmentRows } from '../utils/attachments'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbFindByID, dbCreate, dbUpdate } from '../utils/db'
 import { agentCanSeeTicket, isTeamScopingEnabled } from '../utils/teamAccess'
@@ -64,9 +65,7 @@ export function createSplitTicketEndpoint(slugs: CollectionSlugs): Endpoint {
         }) as any
 
         // Copy message to new ticket
-        const attachments = (message.attachments as Array<{ file: { id: number } | number }> | undefined)?.map((a: any) => ({
-          file: typeof a.file === 'object' ? a.file.id : a.file,
-        })) || []
+        const attachments = copyAttachmentRows(message.attachments)
 
         await dbCreate(payload, slugs.ticketMessages, {
           data: {

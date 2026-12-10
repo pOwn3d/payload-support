@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import KbDeflection from './KbDeflection'
+import { uploadAttachments } from '../../../attachmentUpload'
 
 const categories = [
   { label: 'Bug / Dysfonctionnement', shortLabel: 'Bug', desc: 'Quelque chose ne fonctionne pas', value: 'bug', icon: '🐛' },
@@ -192,24 +193,12 @@ export default function NewTicketPage() {
 
     try {
       // Step 1: Upload files if any
-      const uploadedMediaIds: number[] = []
-      for (const file of files) {
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('_payload', JSON.stringify({ alt: file.name }))
-
-        const uploadRes = await fetch('/api/media', {
-          method: 'POST',
-          credentials: 'include',
-          body: formData,
-        })
-
-        if (uploadRes.ok) {
-          const uploadData = await uploadRes.json()
-          if (uploadData.doc?.id) {
-            uploadedMediaIds.push(uploadData.doc.id)
-          }
-        }
+      let uploaded
+      try {
+        uploaded = await uploadAttachments(files)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erreur lors de la création du ticket.')
+        return
       }
 
       // Step 2: Create the ticket via Payload REST API
@@ -240,8 +229,8 @@ export default function NewTicketPage() {
         authorType: 'client',
       }
 
-      if (uploadedMediaIds.length > 0) {
-        messagePayload.attachments = uploadedMediaIds.map((id) => ({ file: id }))
+      if (uploaded.length > 0) {
+        messagePayload.attachments = uploaded
       }
 
       const messageRes = await fetch('/api/ticket-messages', {

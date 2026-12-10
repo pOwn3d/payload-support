@@ -34,6 +34,7 @@ const ORDERED_SLUGS = [
   'ticket-messages',
   'time-entries',
   'support-reply-drafts',
+  'ticket-attachments',
   // 2. The tickets themselves.
   'tickets',
   // 3. Rows pointing at a client, or at nothing.
@@ -162,9 +163,9 @@ async function main() {
 
   console.log('')
   console.log('  Left untouched, on purpose:')
-  console.log('    - your `media` collection. Attachments uploaded through the support')
-  console.log('      desk are ordinary uploads once their messages are gone, and this')
-  console.log('      script has no way to tell them apart from the rest of your media.')
+  console.log('    - your `media` collection. Older attachments and images pasted into')
+  console.log('      messages are ordinary uploads there, and this script has no way to')
+  console.log('      tell them apart from the rest of your media.')
   console.log('      Review them yourself before deleting anything there.')
   console.log('    - the tables. Rows are gone; run `payload migrate:create` and apply')
   console.log('      the migration to drop the now-unused tables.')

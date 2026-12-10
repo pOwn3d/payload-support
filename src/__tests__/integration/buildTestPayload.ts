@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { buildConfig, getPayload, type Payload, type CollectionConfig, type SanitizedConfig } from 'payload'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
@@ -30,7 +33,10 @@ const Media: CollectionConfig = {
 let cached: Promise<Payload> | null = null
 
 /** `overrides` only applies to the first call of a test file (one instance per worker). */
-export function buildTestPayload(overrides: SupportPluginConfig = {}): Promise<Payload> {
+export function buildTestPayload(
+  overrides: SupportPluginConfig = {},
+  hostCollections: CollectionConfig[] = [],
+): Promise<Payload> {
   if (cached) return cached
   process.env.PAYLOAD_SECRET = process.env.PAYLOAD_SECRET || 'test-secret-payload-support-integration'
   cached = (async () => {
@@ -38,9 +44,11 @@ export function buildTestPayload(overrides: SupportPluginConfig = {}): Promise<P
       secret: process.env.PAYLOAD_SECRET as string,
       db: sqliteAdapter({ client: { url: ':memory:' } }),
       editor: lexicalEditor(),
-      collections: [Users, Media],
+      collections: [Users, Media, ...hostCollections],
       plugins: [
         supportPlugin({
+          // A fresh folder: Payload probes taken names one by one.
+          attachments: { staticDir: mkdtempSync(join(tmpdir(), 'payload-support-test-')) },
           ...overrides,
           features: { chat: false, pendingEmails: false, ...overrides.features },
           skipViews: true,

@@ -17,8 +17,16 @@ import { MessageActions, EditedBadge, DeletedMessage } from './MessageActions'
 import { ReadReceipt } from './ReadReceipt'
 import { TransferAndInviteActions } from './TransferAndInviteActions'
 import { PlainMessageBody } from './MessageBody'
+import { attachedFiles } from '../../../attachmentUpload'
 // Document type for ticket attachments
 type PayloadDocument = { filename?: string; title?: string; url?: string }
+type AttachedFile = {
+  url?: string
+  filename?: string
+  mimeType?: string
+  alt?: string
+  sizes?: Record<string, { url?: string } | undefined>
+}
 
 const statusConfig: Record<string, { label: string; color: string; bg: string }> = {
   open: { label: 'Ouvert', color: 'text-green-700', bg: 'bg-green-50 text-green-700' },
@@ -663,14 +671,9 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                         {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                           <div className="mt-2.5 space-y-2">
                             {/* Inline image previews */}
-                            {msg.attachments
-                              .filter((att) => {
-                                const file = typeof att.file === 'object' ? att.file : null
-                                return file?.mimeType?.startsWith('image/')
-                              })
-                              .map((att, i) => {
-                                const file = typeof att.file === 'object' ? att.file : null
-                                if (!file) return null
+                            {attachedFiles<AttachedFile | number>(msg.attachments)
+                              .filter((file) => file?.mimeType?.startsWith('image/'))
+                              .map((file, i) => {
                                 const thumbnailUrl = file.sizes?.medium?.url || file.sizes?.small?.url || file.url
                                 return (
                                   <a
@@ -691,14 +694,9 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                                 )
                               })}
                             {/* Video previews */}
-                            {msg.attachments
-                              .filter((att) => {
-                                const file = typeof att.file === 'object' ? att.file : null
-                                return file?.mimeType?.startsWith('video/')
-                              })
-                              .map((att, i) => {
-                                const file = typeof att.file === 'object' ? att.file : null
-                                if (!file) return null
+                            {attachedFiles<AttachedFile | number>(msg.attachments)
+                              .filter((file) => file?.mimeType?.startsWith('video/'))
+                              .map((file, i) => {
                                 return (
                                   <video
                                     key={`vid-${i}`}
@@ -711,14 +709,9 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                               })}
                             {/* Non-media file links */}
                             <div className="flex flex-wrap gap-1.5">
-                              {msg.attachments
-                                .filter((att) => {
-                                  const file = typeof att.file === 'object' ? att.file : null
-                                  return file && !file.mimeType?.startsWith('image/') && !file.mimeType?.startsWith('video/')
-                                })
-                                .map((att, i) => {
-                                  const file = typeof att.file === 'object' ? att.file : null
-                                  if (!file) return null
+                              {attachedFiles<AttachedFile | number>(msg.attachments)
+                                .filter((file) => !file.mimeType?.startsWith('image/') && !file.mimeType?.startsWith('video/'))
+                                .map((file, i) => {
                                   return (
                                     <a
                                       key={`file-${i}`}
