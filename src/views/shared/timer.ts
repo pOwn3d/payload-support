@@ -12,6 +12,11 @@
  *   adding the whole time the page was closed.
  * - Only one timer runs at a time (`timer-active` holds the ticket id). Taking
  *   over a timer whose heartbeat is stale freezes it at that heartbeat too.
+ * - Several tabs share the storage, which is the only truth: what a tab holds in
+ *   memory may be old. A tab only writes its run while the stored one is still
+ *   the one it started, and only records a duration that still matches storage.
+ *   Resuming, adjusting, recording or discarding from a second tab first stops
+ *   the run beating in the first one.
  * - Saving more than MAX_TIMER_MINUTES requires an explicit confirmation.
  */
 
@@ -21,6 +26,8 @@ export const MAX_TIMER_MINUTES = 240
 export const HEARTBEAT_MS = 15_000
 /** Heartbeat age above which a running timer is considered abandoned (background tabs tick once a minute). */
 export const STALE_HEARTBEAT_MS = 2 * 60_000
+/** Age above which a pending send is forgotten (its tab was closed mid-request). */
+export const SEND_CLAIM_MS = 2 * 60_000
 
 export interface TimerState {
   running: boolean
@@ -39,6 +46,7 @@ export interface TimerStorage {
 }
 
 const stateKey = (ticketId: string | number) => `timer-state-${ticketId}`
+const sendingKey = (ticketId: string | number) => `timer-sending-${ticketId}`
 const ACTIVE_KEY = 'timer-active'
 
 export const idleTimer = (): TimerState => ({ running: false, startedAt: null, seenAt: null, accumulatedMs: 0 })
@@ -94,14 +102,13 @@ function parseState(raw: string | null): TimerState | null {
   }
 }
 
-/** Reads the stored timer of a ticket (frozen if it was left running). */
+/**
+ * Reads the stored timer of a ticket (frozen if it was left running). Reading
+ * writes nothing: the run may belong to a tab that is still open.
+ */
 export function loadTimer(storage: TimerStorage, ticketId: string | number): TimerState {
   const saved = parseState(storage.getItem(stateKey(ticketId)))
-  if (saved) {
-    const restored = restoreTimer(saved)
-    if (saved.running) saveTimer(storage, ticketId, restored)
-    return restored
-  }
+  if (saved) return restoreTimer(saved)
   // Legacy keys (timer-sec-<id>): keep a plausible value, never replay timer-ts.
   const legacy = Number(storage.getItem(`timer-sec-${ticketId}`) || 0)
   const plausible = Number.isFinite(legacy) && legacy > 0 && legacy <= MAX_TIMER_MINUTES * 60
@@ -120,6 +127,27 @@ export function saveTimer(storage: TimerStorage, ticketId: string | number, stat
 }
 
 /**
+ * Ends a stored run that this page does not own. A fresh heartbeat means its tab
+ * is still open, so it counts up to `now`; a stale one freezes it there.
+ */
+function endRun(run: TimerState, now: number): TimerState {
+  const lastSeen = run.seenAt ?? run.startedAt ?? now
+  return now - lastSeen > STALE_HEARTBEAT_MS ? restoreTimer(run) : pauseTimer(run, now)
+}
+
+/**
+ * Takes the stored timer of a ticket over before changing it: a run still beating
+ * in another tab is stopped, so its total no longer moves. Returns that total.
+ */
+export function haltTimer(storage: TimerStorage, ticketId: string | number, now: number): TimerState {
+  const saved = parseState(storage.getItem(stateKey(ticketId)))
+  if (!saved?.running) return loadTimer(storage, ticketId)
+  const halted = endRun(saved, now)
+  saveTimer(storage, ticketId, halted)
+  return halted
+}
+
+/**
  * Starts the timer of `ticketId` and pauses the one running on any other
  * ticket (single active timer). A ticket whose heartbeat is stale (closed tab,
  * sleeping page) is frozen at that heartbeat. Returns the started state.
@@ -128,11 +156,7 @@ export function startExclusive(storage: TimerStorage, ticketId: string | number,
   const other = storage.getItem(ACTIVE_KEY)
   if (other && other !== String(ticketId)) {
     const otherState = parseState(storage.getItem(stateKey(other)))
-    if (otherState) {
-      const lastSeen = otherState.seenAt ?? otherState.startedAt ?? now
-      const abandoned = now - lastSeen > STALE_HEARTBEAT_MS
-      saveTimer(storage, other, abandoned ? restoreTimer(otherState) : pauseTimer(otherState, now))
-    }
+    if (otherState) saveTimer(storage, other, endRun(otherState, now))
   }
   const started = startTimer(state, now)
   storage.setItem(ACTIVE_KEY, String(ticketId))
@@ -152,13 +176,38 @@ export function releaseActive(storage: TimerStorage, ticketId: string | number):
 }
 
 /**
- * Pauses this page's run of `ticketId` and returns the resulting state. If another
- * ticket took over, the takeover already stored the right duration: it wins over
- * the in-memory run, which may have slept since.
+ * The stored state of the run this page started, or null once it was replaced:
+ * paused, saved or restarted from another tab, or taken over by another ticket.
+ */
+function ownStoredRun(storage: TimerStorage, ticketId: string | number, run: TimerState): TimerState | null {
+  if (!run.running || isSupersededByOtherTimer(storage, ticketId)) return null
+  const saved = parseState(storage.getItem(stateKey(ticketId)))
+  return saved?.running && saved.startedAt === run.startedAt ? saved : null
+}
+
+/** What this page must show: its own run if it still holds it, the stored timer otherwise. */
+export function syncTimer(storage: TimerStorage, ticketId: string | number, state: TimerState): TimerState {
+  return ownStoredRun(storage, ticketId, state) ?? loadTimer(storage, ticketId)
+}
+
+/** Heartbeat of this page's run. Returns null, writing nothing, once the run was replaced. */
+export function beatTimer(storage: TimerStorage, ticketId: string | number, run: TimerState, now: number): TimerState | null {
+  const own = ownStoredRun(storage, ticketId, run)
+  if (!own) return null
+  const next = heartbeat(own, now)
+  saveTimer(storage, ticketId, next)
+  return next
+}
+
+/**
+ * Pauses this page's run of `ticketId` and returns the resulting state. If the run
+ * was replaced, the stored duration is the right one: it wins over the in-memory
+ * run, which may have slept since.
  */
 export function stopOwnTimer(storage: TimerStorage, ticketId: string | number, state: TimerState, now: number): TimerState {
-  if (isSupersededByOtherTimer(storage, ticketId)) return loadTimer(storage, ticketId)
-  const paused = pauseTimer(state, now)
+  const own = ownStoredRun(storage, ticketId, state)
+  if (!own) return loadTimer(storage, ticketId)
+  const paused = pauseTimer(own, now)
   saveTimer(storage, ticketId, paused)
   releaseActive(storage, ticketId)
   return paused
@@ -216,6 +265,36 @@ export async function postTimeEntry(
 }
 
 /**
+ * Records the paused timer shown by this page, once across tabs: nothing is sent
+ * if another tab is sending it ('busy') or if the stored timer is no longer the
+ * one shown ('changed', after stopping it if it was running elsewhere, so that the
+ * next attempt matches). Once sent, only the recorded time leaves the timer, so
+ * a run resumed during the request is kept.
+ */
+export async function postTimer(
+  storage: TimerStorage,
+  fetchImpl: typeof fetch,
+  shown: TimerState,
+  args: Parameters<typeof postTimeEntry>[1],
+): Promise<Awaited<ReturnType<typeof postTimeEntry>> | 'busy' | 'changed'> {
+  const { ticketId } = args
+  const claimedAt = Number(storage.getItem(sendingKey(ticketId)) || 0)
+  if (args.now.getTime() - claimedAt < SEND_CLAIM_MS) return 'busy'
+  const current = haltTimer(storage, ticketId, args.now.getTime())
+  if (current.accumulatedMs !== shown.accumulatedMs) return 'changed'
+  storage.setItem(sendingKey(ticketId), String(args.now.getTime()))
+  // postTimeEntry never throws, so the claim is always released.
+  const outcome = await postTimeEntry(fetchImpl, args)
+  storage.removeItem(sendingKey(ticketId))
+  if (outcome === 'sent') {
+    const after = parseState(storage.getItem(stateKey(ticketId))) ?? idleTimer()
+    saveTimer(storage, ticketId, { ...after, accumulatedMs: Math.max(0, after.accumulatedMs - current.accumulatedMs) })
+    if (!after.running) releaseActive(storage, ticketId)
+  }
+  return outcome
+}
+
+/**
  * Over-cap confirmation: whichever duration the user picks (the proposed one or a typed one),
  * clicking the confirmation button is the explicit consent, so the entry is always `confirmed`.
  */
@@ -224,7 +303,9 @@ export function confirmedEntry(pendingMinutes: number, override?: number): { min
 }
 
 /** User-facing message for a non-sent outcome; `needs-confirmation` and `invalid` are not network failures. */
-export function timerOutcomeMessage(outcome: 'failed' | 'needs-confirmation' | 'invalid'): string {
+export function timerOutcomeMessage(outcome: 'failed' | 'needs-confirmation' | 'invalid' | 'busy' | 'changed'): string {
+  if (outcome === 'busy') return "Ce chrono est déjà en cours d'enregistrement : rien n'a été envoyé en double."
+  if (outcome === 'changed') return "Ce chrono a été modifié ou enregistré dans un autre onglet : rien n'a été envoyé, vérifiez la durée affichée."
   if (outcome === 'needs-confirmation') return 'Cette durée dépasse le plafond : confirmez-la pour l\'enregistrer.'
   if (outcome === 'invalid') return 'Durée invalide : saisissez au moins 1 minute.'
   return "L'entrée de temps n'a pas pu être enregistrée."

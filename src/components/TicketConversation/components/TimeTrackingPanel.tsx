@@ -18,7 +18,7 @@ interface TimeTrackingPanelProps {
   handleTimerConfirmCancel: () => void
   timerDescription: string
   setTimerDescription: (v: string) => void
-  handleTimerStart: (reset?: boolean) => void
+  handleTimerStart: () => void
   handleTimerStop: () => void
   handleTimerSave: () => void
   handleTimerDiscard: () => void
@@ -87,7 +87,7 @@ export function TimeTrackingPanel({
         )}
 
         {!timerRunning && timerSeconds === 0 && (
-          <button type="button" onClick={() => handleTimerStart(true)} style={{ ...s.btn('#dc2626', false), fontSize: '12px', padding: '6px 16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <button type="button" onClick={() => handleTimerStart()} style={{ ...s.btn('#dc2626', false), fontSize: '12px', padding: '6px 16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
             &#9654; Démarrer
           </button>
         )}
@@ -98,7 +98,7 @@ export function TimeTrackingPanel({
         )}
         {!timerRunning && timerSeconds > 0 && (
           <>
-            <button type="button" onClick={() => handleTimerStart(false)} style={{ ...s.btn('#dc2626', false), fontSize: '12px', padding: '6px 14px' }}>
+            <button type="button" onClick={() => handleTimerStart()} style={{ ...s.btn('#dc2626', false), fontSize: '12px', padding: '6px 14px' }}>
               &#9654; Reprendre
             </button>
             <input

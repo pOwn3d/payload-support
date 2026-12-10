@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   MAX_TIMER_MINUTES, confirmedEntry, decideSave, timerOutcomeMessage, elapsedSeconds, heartbeat, idleTimer, isSupersededByOtherTimer,
-  loadTimer, pauseTimer, postTimeEntry, releaseActive, saveTimer, startExclusive, startTimer,
+  loadTimer, pauseTimer, postTimeEntry, postTimer, releaseActive, saveTimer, startExclusive, startTimer, SEND_CLAIM_MS,
   type TimerStorage,
 } from '../views/shared/timer'
 
@@ -206,5 +206,38 @@ describe('over-cap confirmation', () => {
   it('tells needs-confirmation and invalid apart from a failure', () => {
     const msgs = new Set([timerOutcomeMessage('failed'), timerOutcomeMessage('needs-confirmation'), timerOutcomeMessage('invalid')])
     expect(msgs.size).toBe(3)
+  })
+})
+
+describe('send claim shared by the tabs', () => {
+  const entry = (at: number) => ({ ticketId: '90', minutes: 13, description: 'Timer', now: new Date(at), confirmed: false })
+  const paused = { ...idleTimer(), accumulatedMs: 13 * MIN }
+
+  it('forgets the claim of a tab closed in the middle of its request', async () => {
+    const storage = makeStorage()
+    saveTimer(storage, '90', paused)
+    const never = vi.fn(() => new Promise<Response>(() => {}))
+    void postTimer(storage, never as unknown as typeof fetch, paused, entry(T0))
+    const ok = vi.fn().mockResolvedValue({ ok: true }) as unknown as typeof fetch
+    expect(await postTimer(storage, ok, paused, entry(T0 + SEND_CLAIM_MS - 1))).toBe('busy')
+    expect(await postTimer(storage, ok, paused, entry(T0 + SEND_CLAIM_MS))).toBe('sent')
+    expect(storage.data.size).toBe(0)
+  })
+
+  it('empties a run left behind by a tab that died, once its time is recorded', async () => {
+    const storage = makeStorage()
+    saveTimer(storage, '90', heartbeat(startExclusive(storage, '90', idleTimer(), T0), T0 + 13 * MIN))
+    const ok = vi.fn().mockResolvedValue({ ok: true }) as unknown as typeof fetch
+    expect(await postTimer(storage, ok, loadTimer(storage, '90'), entry(T0 + DAY))).toBe('sent')
+    expect(storage.data.size).toBe(0)
+  })
+
+  it('keeps the timer and releases the claim when the server refuses', async () => {
+    const storage = makeStorage()
+    saveTimer(storage, '90', paused)
+    const refused = vi.fn().mockResolvedValue({ ok: false }) as unknown as typeof fetch
+    expect(await postTimer(storage, refused, paused, entry(T0))).toBe('failed')
+    expect(await postTimer(storage, refused, paused, entry(T0 + 1000))).toBe('failed')
+    expect(loadTimer(storage, '90')).toEqual(paused)
   })
 })

@@ -11,8 +11,8 @@ import { computeSlaState, formatSlaRemaining } from '../shared/sla'
 import { useTranslation } from '../../components/TicketConversation/hooks/useTranslation'
 import { DATE_LOCALE } from '../shared/dateLocale'
 import {
-  decideSave, elapsedSeconds, heartbeat, idleTimer, isSupersededByOtherTimer, loadTimer,
-  postTimeEntry, releaseActive, saveTimer, startExclusive, stopOwnTimer, timerOutcomeMessage, type TimerState,
+  beatTimer, decideSave, elapsedSeconds, haltTimer, idleTimer, loadTimer,
+  postTimer, startExclusive, stopOwnTimer, syncTimer, timerOutcomeMessage, type TimerState,
 } from '../shared/timer'
 import { TimerOverCapConfirm } from '../shared/TimerOverCapConfirm'
 import s from '../../styles/TicketDetail.module.scss'
@@ -233,11 +233,6 @@ const [clientTyping, setClientTyping] = useState(false)
       }).catch(() => {})
   }, [messages.length, features.ai]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { threadEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages.length])
-  const commitTimer = useCallback((next: TimerState) => {
-    timerStateRef.current = next
-    setTimer(next)
-    if (ticketId) saveTimer(localStorage, ticketId, next)
-  }, [ticketId])
   const stopTimerInterval = useCallback(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null }
   }, [])
@@ -253,14 +248,17 @@ const [clientTyping, setClientTyping] = useState(false)
     setTimerError('')
     // The duration waiting for confirmation is about to change.
     setTimerPending(null)
-    const started = startExclusive(localStorage, ticketId, timerStateRef.current, Date.now())
+    // Resume from the stored total: another tab may have added to it or recorded it.
+    const started = startExclusive(localStorage, ticketId, haltTimer(localStorage, ticketId, Date.now()), Date.now())
     timerStateRef.current = started
     setTimer(started)
     stopTimerInterval()
     timerRef.current = setInterval(() => {
-      // Another ticket took over the single active timer: pause this one.
-      if (isSupersededByOtherTimer(localStorage, ticketId)) { pauseCurrentTimer(); return }
-      commitTimer(heartbeat(timerStateRef.current, Date.now()))
+      const beat = beatTimer(localStorage, ticketId, timerStateRef.current, Date.now())
+      // Replaced by another ticket or another tab: show what is stored.
+      if (!beat) { pauseCurrentTimer(); return }
+      timerStateRef.current = beat
+      setTimer(beat)
       setTimerTick((n) => n + 1)
     }, 1000)
   }
@@ -271,10 +269,16 @@ const [clientTyping, setClientTyping] = useState(false)
     timerStateRef.current = restored
     setTimer(restored)
     setTimerPending(null)
+    const pauseOnLeave = () => {
+      if (timerStateRef.current.running) stopOwnTimer(localStorage, ticketId, timerStateRef.current, Date.now())
+    }
+    // Closing or reloading the tab does not run the cleanup below.
+    window.addEventListener('pagehide', pauseOnLeave)
     return () => {
+      window.removeEventListener('pagehide', pauseOnLeave)
       stopTimerInterval()
       // Leaving the page or switching ticket pauses the timer, it never keeps counting.
-      if (timerStateRef.current.running) stopOwnTimer(localStorage, ticketId, timerStateRef.current, Date.now())
+      pauseOnLeave()
     }
   }, [ticketId, stopTimerInterval])
 
@@ -517,18 +521,18 @@ const [clientTyping, setClientTyping] = useState(false)
     timerSendingRef.current = true
     setTimerSending(true)
     setTimerError('')
-    // postTimeEntry never throws, so the guard is always released.
-    const outcome = await postTimeEntry(fetch, { ticketId, minutes, description: 'Timer', now: new Date(), confirmed })
+    // postTimer never throws, so the guard is always released.
+    const outcome = await postTimer(localStorage, fetch, timerStateRef.current, { ticketId, minutes, description: 'Timer', now: new Date(), confirmed })
     timerSendingRef.current = false
     setTimerSending(false)
-    if (outcome === 'sent') {
-      stopTimerInterval()
-      commitTimer(idleTimer())
-      releaseActive(localStorage, ticketId)
+    if (outcome !== 'sent') setTimerError(timerOutcomeMessage(outcome))
+    if (outcome === 'sent' || outcome === 'changed') {
+      const next = syncTimer(localStorage, ticketId, timerStateRef.current)
+      if (!next.running) stopTimerInterval()
+      timerStateRef.current = next
+      setTimer(next)
       setTimerPending(null)
       fetchAll()
-    } else {
-      setTimerError(timerOutcomeMessage(outcome))
     }
   }
   const handleTimerSave = async () => {
