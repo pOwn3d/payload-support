@@ -26,15 +26,16 @@ allowBuilds:
 # Caret ranges are deliberate on the entries below that were raised for the
 # audit: an open `>=` range lets a re-resolution jump to a new major.
 overrides:
-  immutable: '>=4.3.9'
-  picomatch: '>=2.3.2'
+  'immutable@^4': '^4.3.9'
+  'picomatch@^2': '^2.3.2'
   postcss: '>=8.5.18'
   nanoid: '>=3.3.18'
   fast-uri: '>=3.1.6'
   # Pinned to an older release by monaco-editor (admin UI code editor).
   # Limit: monaco-editor 0.55.1 also ships its own copy of DOMPurify 3.2.7 inside
   # its distribution files, which neither this override nor `pnpm audit` reaches.
-  # It is upstream code, installed by the Payload app and not part of this
+  # That bundled copy is affected by a high advisory (GHSA-hrxw-jjj6-2g2j, fixed
+  # in 3.5.0), so a green audit does not cover it. It is upstream code, installed by the Payload app and not part of this
   # package's published output. Revisit when Payload moves to a monaco-editor
   # that bundles DOMPurify 3.5.0 or later.
   dompurify: '^3.5.0'
