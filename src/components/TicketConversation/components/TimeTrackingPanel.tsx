@@ -3,6 +3,7 @@
 import React from 'react'
 import type { TimeEntry } from '../types'
 import { C, s } from '../constants'
+import { TimerOverCapConfirm } from '../../../views/shared/TimerOverCapConfirm'
 
 interface TimeTrackingPanelProps {
   timeEntries: TimeEntry[]
@@ -10,7 +11,11 @@ interface TimeTrackingPanelProps {
   // Timer
   timerRunning: boolean
   timerSeconds: number
-  setTimerSeconds: React.Dispatch<React.SetStateAction<number>>
+  setTimerSeconds: (update: (prev: number) => number) => void
+  pendingConfirm: number | null
+  timerError: string
+  handleTimerConfirm: (minutesOverride?: number) => void
+  handleTimerConfirmCancel: () => void
   timerDescription: string
   setTimerDescription: (v: string) => void
   handleTimerStart: (reset?: boolean) => void
@@ -30,6 +35,7 @@ interface TimeTrackingPanelProps {
 export function TimeTrackingPanel({
   timeEntries, totalMinutes,
   timerRunning, timerSeconds, setTimerSeconds, timerDescription, setTimerDescription,
+  pendingConfirm, timerError, handleTimerConfirm, handleTimerConfirmCancel,
   handleTimerStart, handleTimerStop, handleTimerSave, handleTimerDiscard,
   duration, setDuration, timeDescription, setTimeDescription,
   handleAddTime, addingTime, timeSuccess,
@@ -123,6 +129,17 @@ export function TimeTrackingPanel({
           </span>
         )}
       </div>
+
+      {pendingConfirm !== null && (
+        <TimerOverCapConfirm
+          minutes={pendingConfirm}
+          busy={addingTime}
+          onConfirm={() => handleTimerConfirm()}
+          onSaveManual={(m) => handleTimerConfirm(m)}
+          onCancel={handleTimerConfirmCancel}
+        />
+      )}
+      {timerError && <p role="alert" style={{ color: '#b91c1c', fontSize: 12, margin: '0 0 12px' }}>{timerError}</p>}
 
       {/* Manual time entry */}
       <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '14px' }}>

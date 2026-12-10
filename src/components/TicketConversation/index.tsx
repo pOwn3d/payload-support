@@ -231,7 +231,7 @@ const TicketConversationInner: React.FC = () => {
 
   // Time tracking
   const tt = useTimeTracking(id, fetchAll)
-  const { duration, setDuration, timeDescription, setTimeDescription, addingTime, timeSuccess, timerRunning, timerSeconds, setTimerSeconds, timerDescription, setTimerDescription, handleAddTime, handleTimerStart, handleTimerStop, handleTimerSave, handleTimerDiscard } = tt
+  const { duration, setDuration, timeDescription, setTimeDescription, addingTime, timeSuccess, timerRunning, timerSeconds, setTimerSeconds, timerDescription, setTimerDescription, pendingConfirm, timerError, handleTimerConfirm, handleTimerConfirmCancel, handleAddTime, handleTimerStart, handleTimerStop, handleTimerSave, handleTimerDiscard } = tt
 
   // Message actions (edit, delete, resend, toggle author, split)
   const ma = useMessageActions(id, client, fetchAll)
@@ -1036,6 +1036,10 @@ const TicketConversationInner: React.FC = () => {
         timerRunning={timerRunning}
         timerSeconds={timerSeconds}
         setTimerSeconds={setTimerSeconds}
+        pendingConfirm={pendingConfirm}
+        timerError={timerError}
+        handleTimerConfirm={handleTimerConfirm}
+        handleTimerConfirmCancel={handleTimerConfirmCancel}
         timerDescription={timerDescription}
         setTimerDescription={setTimerDescription}
         handleTimerStart={handleTimerStart}
