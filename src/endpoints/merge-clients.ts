@@ -5,6 +5,7 @@ import { dbFindByID, dbUpdate, dbDelete } from '../utils/db'
 import { FIXED_SLUGS } from '../utils/slugs'
 import { findAll, relink } from '../utils/relink'
 import { inTransaction } from '../utils/atomic'
+import { usesSupportAttachments } from '../utils/attachments'
 
 /**
  * POST /api/support/merge-clients
@@ -54,6 +55,11 @@ export function createMergeClientsEndpoint(slugs: CollectionSlugs): Endpoint {
             ticketFeedback: await move(FIXED_SLUGS.ticketFeedback),
             notifications: await move(slugs.notificationQueue),
             collaborators: 0,
+          }
+
+          // Files the source uploaded: it reads them by this link. Direct: the upload stays as it is.
+          if (usesSupportAttachments(slugs)) {
+            await relink(req, check, slugs.attachments, 'client', source.id, target.id, { direct: true })
           }
 
           // Tickets shared with the source: one row per ticket for the target.

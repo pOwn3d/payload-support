@@ -6,6 +6,7 @@ import { agentCanSeeTicket } from '../utils/teamAccess'
 import { FIXED_SLUGS } from '../utils/slugs'
 import { findAll, isRegistered, relink } from '../utils/relink'
 import { inTransaction } from '../utils/atomic'
+import { usesSupportAttachments } from '../utils/attachments'
 
 /**
  * POST /api/support/merge-tickets
@@ -96,6 +97,8 @@ export function createMergeTicketsEndpoint(slugs: CollectionSlugs): Endpoint {
           await move(slugs.notificationQueue)
           await move(slugs.chatMessages)
           await move(slugs.pendingEmails, 'processedTicket')
+          // Team scoping reads the ticket of a file. Direct: only the link moves, not the upload.
+          if (usesSupportAttachments(slugs)) await move(slugs.attachments, 'ticket', { direct: true })
           // The draft guard puts the ticket back on any write made by an agent.
           await move(slugs.replyDrafts, 'ticket', { direct: true })
 
