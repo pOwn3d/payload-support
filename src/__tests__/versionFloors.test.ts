@@ -122,7 +122,8 @@ describe('published package', () => {
     const files = report.files.map((f) => f.path)
     expect(files).toContain('scripts/uninstall.mjs')
     expect(files).not.toContain('scripts/pin-floor-versions.mjs')
-  })
+    // `npm pack` takes seconds on a busy machine: longer than the default timeout.
+  }, 30_000)
 })
 
 describe('publish workflow', () => {

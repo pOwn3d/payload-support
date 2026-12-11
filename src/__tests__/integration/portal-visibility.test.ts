@@ -1,7 +1,6 @@
 /**
  * What a portal client can read and write, driven through the REST API.
  */
-import Module from 'node:module'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { handleEndpoints, type Payload } from 'payload'
 import { buildTestPayload } from './buildTestPayload'
@@ -9,6 +8,19 @@ import { resolveSlugs } from '../../utils/slugs'
 import { generateTicketSynthesis } from '../../utils/generateTicketSynthesis'
 import { runAiAgent } from '../../utils/aiAgent'
 import { invalidateSupportSettingsCache } from '../../utils/readSettings'
+
+/** The plugin loads the SDK with `import()`, so the fake has to be a module mock. */
+const prompts = vi.hoisted(() => [] as string[])
+vi.mock('@anthropic-ai/sdk', () => ({
+  default: class {
+    messages = {
+      create: async (args: { messages: Array<{ content: string }> }) => {
+        prompts.push(args.messages[0].content)
+        return { content: [{ type: 'text', text: '{"action":"escalate","reason":"r","confidence":0}' }] }
+      },
+    }
+  },
+}))
 
 const PW = 'test-pw-12345'
 const slugs = resolveSlugs()
@@ -347,35 +359,18 @@ describe('content that leaves the admin', () => {
   }, 60_000)
 
   it('gives the synthesis and the AI agent the published messages only', async () => {
-    const prompts: string[] = []
-    class FakeAnthropic {
-      messages = {
-        create: async (args: { messages: Array<{ content: string }> }) => {
-          prompts.push(args.messages[0].content)
-          return { content: [{ type: 'text', text: '{"action":"escalate","reason":"r","confidence":0}' }] }
-        },
-      }
-    }
-    const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
-    const load = loader._load
-    loader._load = function (this: unknown, request: string, ...args: unknown[]) {
-      return request === '@anthropic-ai/sdk' ? { default: FakeAnthropic } : load.call(this, request, ...args)
-    }
-    try {
-      const ticket = await create('tickets', { subject: 'AI', client: owner.id, status: 'open' })
-      await create('ticket-messages', { ticket: ticket.id, body: 'PUBLIC-QUESTION', authorType: 'client' })
-      await create('ticket-messages', { ticket: ticket.id, body: 'TEAM-ONLY-REMARK', authorType: 'admin', isInternal: true })
+    prompts.length = 0
+    const ticket = await create('tickets', { subject: 'AI', client: owner.id, status: 'open' })
+    await create('ticket-messages', { ticket: ticket.id, body: 'PUBLIC-QUESTION', authorType: 'client' })
+    await create('ticket-messages', { ticket: ticket.id, body: 'TEAM-ONLY-REMARK', authorType: 'admin', isInternal: true })
 
-      await generateTicketSynthesis({ payload, slugs, ticketId: ticket.id })
-      await runAiAgent(payload, slugs, ticket.id)
+    await generateTicketSynthesis({ payload, slugs, ticketId: ticket.id })
+    await runAiAgent(payload, slugs, ticket.id)
 
-      expect(prompts).toHaveLength(2)
-      for (const prompt of prompts) {
-        expect(prompt).toContain('PUBLIC-QUESTION')
-        expect(prompt).not.toContain('TEAM-ONLY-REMARK')
-      }
-    } finally {
-      loader._load = load
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) {
+      expect(prompt).toContain('PUBLIC-QUESTION')
+      expect(prompt).not.toContain('TEAM-ONLY-REMARK')
     }
   }, 60_000)
 })

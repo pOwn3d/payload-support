@@ -42,7 +42,7 @@ export function createAdminChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
           return new Response(JSON.stringify({ messages: messages.docs, session }), {
             headers: {
               'Content-Type': 'application/json',
-              'Cache-Control': 'private, max-age=300, stale-while-revalidate=600',
+              'Cache-Control': 'no-store',
             },
           })
         }
@@ -97,7 +97,7 @@ export function createAdminChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
         return new Response(JSON.stringify({ active: activeSessions, closed: closedSessions, totalActive: activeSessions.length }), {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'private, max-age=300, stale-while-revalidate=600',
+            'Cache-Control': 'no-store',
           },
         })
       } catch (error) {

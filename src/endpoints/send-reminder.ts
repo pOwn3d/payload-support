@@ -5,6 +5,7 @@ import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rat
 import { escapeHtml, emailWrapper, emailParagraph, emailButton } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFindByID, dbFind, dbCreate, dbUpdate } from '../utils/db'
+import { isChannelAddress } from '../utils/channelRecipients'
 
 // Manual reminders are a deliberate admin action, so the cap is generous —
 // it only exists to stop a runaway script, not normal usage.
@@ -85,6 +86,12 @@ export function createSendReminderEndpoint(slugs: CollectionSlugs, store?: RateL
         const client = typeof ticket.client === 'object' ? ticket.client : null
         if (!client?.email) {
           return Response.json({ error: 'Client sans email' }, { status: 400 })
+        }
+        if (isChannelAddress(client.email)) {
+          return Response.json(
+            { error: 'Non envoyé : ce contact vient d’un canal et n’a pas de boîte e-mail.' },
+            { status: 422 },
+          )
         }
 
         const now = new Date()

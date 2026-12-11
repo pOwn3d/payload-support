@@ -1,7 +1,8 @@
-import type { Endpoint } from 'payload'
+import type { Endpoint, Payload } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { clientIpRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
-import { readSupportSettings } from '../utils/readSettings'
+import { DEFAULT_AI_MODEL, readSupportSettings } from '../utils/readSettings'
+import { createAiClient, isAiConfigured } from '../utils/aiProvider'
 import { dbFind, dbCreate } from '../utils/db'
 import { verifySecret } from '../utils/webhookSecurity'
 import crypto from 'crypto'
@@ -66,15 +67,15 @@ function parseStructuredMarkdown(markdown: string): ParsedConversation | null {
   return { client, subject, messages }
 }
 
-async function parseMarkdownWithAI(markdown: string): Promise<ParsedConversation | null> {
-  if (!process.env.ANTHROPIC_API_KEY) return null
+async function parseMarkdownWithAI(payload: Payload, markdown: string): Promise<ParsedConversation | null> {
+  const settings = await readSupportSettings(payload)
+  if (!isAiConfigured(payload, settings)) return null
 
   try {
-    const Anthropic = require('@anthropic-ai/sdk').default
-    const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+    const anthropic = await createAiClient(payload, settings)
 
     const response = await anthropic.messages.create({
-      model: 'claude-haiku-4-5-20251001',
+      model: settings.ai.model || DEFAULT_AI_MODEL,
       max_tokens: 4096,
       messages: [
         {
@@ -179,7 +180,7 @@ export function createImportConversationEndpoint(slugs: CollectionSlugs, store?:
         let parseMethod = 'structured'
 
         if (!conversation) {
-          conversation = await parseMarkdownWithAI(markdown)
+          conversation = await parseMarkdownWithAI(payload, markdown)
           parseMethod = 'ai'
         }
 

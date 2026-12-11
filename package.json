@@ -109,7 +109,8 @@
     "payload": "^3.94.2",
     "react": "~19.0.9 || ~19.1.10 || ~19.2.9 || ^19.3.1",
     "react-dom": "~19.0.9 || ~19.1.10 || ~19.2.9 || ^19.3.1",
-    "@payloadcms/richtext-lexical": "^3.94.2"
+    "@payloadcms/richtext-lexical": "^3.94.2",
+    "@anthropic-ai/sdk": ">=0.91.1 <2"
   },
   "engines": {
     "node": "^22.24.0 || ^24.24.0 || >=26.15.0"
@@ -119,6 +120,7 @@
     "provenance": true
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@payloadcms/db-sqlite": "3.95.0",
     "@payloadcms/graphql": "3.95.0",
@@ -152,6 +154,9 @@
   },
   "peerDependenciesMeta": {
     "@payloadcms/richtext-lexical": {
+      "optional": true
+    },
+    "@anthropic-ai/sdk": {
       "optional": true
     }
   }

@@ -585,8 +585,12 @@ export const TicketingSettingsClient: React.FC = () => {
             >
               <option value="ollama">Ollama (local / tunnel)</option>
               <option value="anthropic">Anthropic (Claude)</option>
-              <option value="openai">OpenAI (GPT)</option>
-              <option value="gemini">Google (Gemini)</option>
+              {/* A value stored by an earlier version stays visible, so it is not mistaken for another. */}
+              {settings.ai.provider !== 'ollama' && settings.ai.provider !== 'anthropic' && (
+                <option value={settings.ai.provider} disabled>
+                  {settings.ai.provider} — {t('settingsView.aiProviderUnsupported')}
+                </option>
+              )}
             </select>
           )}
         </FieldRow>

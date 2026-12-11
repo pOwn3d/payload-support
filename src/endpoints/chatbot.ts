@@ -2,6 +2,8 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { clientIpRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { dbFind } from '../utils/db'
+import { DEFAULT_AI_MODEL, readSupportSettings } from '../utils/readSettings'
+import { createAiClient, isAiConfigured } from '../utils/aiProvider'
 
 
 /**
@@ -101,8 +103,8 @@ export function createChatbotEndpoint(
           .map((a: any) => `## ${a.title}\n${JSON.stringify(a.body || '').slice(0, 500)}`)
           .join('\n\n---\n\n')
 
-        const apiKey = process.env.ANTHROPIC_API_KEY
-        if (!apiKey) {
+        const settings = await readSupportSettings(payload)
+        if (!isAiConfigured(payload, settings)) {
           return Response.json({
             answer: null,
             confidence: 0,
@@ -111,11 +113,10 @@ export function createChatbotEndpoint(
           })
         }
 
-        const Anthropic = require('@anthropic-ai/sdk').default
-        const anthropic = new Anthropic({ apiKey })
+        const anthropic = await createAiClient(payload, settings)
 
         const response = await anthropic.messages.create({
-          model: 'claude-haiku-4-5-20251001',
+          model: settings.ai.model || DEFAULT_AI_MODEL,
           max_tokens: 500,
           messages: [
             {

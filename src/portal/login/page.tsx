@@ -4,6 +4,14 @@ import React, { useState, useEffect, Suspense } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 
+/** Why a Google sign-in came back here — fixed texts, keyed by the code in the URL. */
+const GOOGLE_ERRORS: Record<string, string> = {
+  google_2fa: 'Ce compte est protégé par la double authentification : connectez-vous avec votre e-mail et votre mot de passe.',
+  google_cancelled: 'Connexion avec Google annulée.',
+  google_forbidden: 'Ce compte Google ne peut pas accéder à l’espace support.',
+  google_failed: 'La connexion avec Google a échoué. Veuillez réessayer.',
+}
+
 export default function SupportLoginPage() {
   return (
     <Suspense>
@@ -16,16 +24,12 @@ function SupportLoginContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [email, setEmail] = useState('')
-  const [info, setInfo] = useState('')
 
-  // Pre-fill email from query param (e.g. redirect from register page)
   useEffect(() => {
-    const emailParam = searchParams.get('email')
-    if (emailParam) {
-      setEmail(emailParam)
-      setInfo('Vous avez déjà un compte. Connectez-vous pour accéder à votre espace support.')
-    }
+    const code = searchParams.get('error')
+    if (code && Object.hasOwn(GOOGLE_ERRORS, code)) setError(GOOGLE_ERRORS[code]!)
   }, [searchParams])
+
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -263,15 +267,6 @@ function SupportLoginContent() {
             onSubmit={handleSubmit}
             className="rounded-2xl border border-slate-200 bg-white p-8 shadow-xl shadow-slate-200/50 dark:border-slate-700 dark:bg-slate-800 dark:shadow-none"
           >
-            {info && (
-              <div className="mb-6 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700 dark:border-blue-800/50 dark:bg-blue-950/50 dark:text-blue-400">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="mt-0.5 h-4 w-4 shrink-0">
-                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z" clipRule="evenodd" />
-                </svg>
-                {info}
-              </div>
-            )}
-
             {error && (
               <div className="mb-6 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800/50 dark:bg-red-950/50 dark:text-red-400">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="mt-0.5 h-4 w-4 shrink-0">
@@ -352,12 +347,6 @@ function SupportLoginContent() {
           </a>
         </div>
 
-        <p className="mt-5 text-center text-sm text-slate-500 dark:text-slate-400">
-          Pas encore de compte ?{' '}
-          <Link href="/support/register" className="font-medium text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300">
-            Créer un compte
-          </Link>
-        </p>
       </div>
     </div>
   )

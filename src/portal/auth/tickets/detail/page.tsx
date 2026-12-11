@@ -108,28 +108,36 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
 
   if (!ticket) notFound()
 
-  // Mark as read by updating lastClientReadAt
+  // Mark as read. A read is not a change: `updatedAt: null` keeps the ticket's
+  // timestamp, which drives the unread badge and the auto-close.
   if (user.collection === 'support-clients') {
-    payload.update({
+    await payload.db.updateOne({
       collection: 'tickets',
       id: ticket.id,
-      data: { lastClientReadAt: new Date().toISOString() },
-      overrideAccess: true,
-    }).catch(() => {})
+      data: { lastClientReadAt: new Date().toISOString(), updatedAt: null },
+      returning: false,
+    }).catch((err: unknown) => console.warn('[support] Could not mark the ticket as read:', err))
   }
 
-  // Fetch messages for this ticket
-  const messages = await payload.find({
+  // Fetch every message of this ticket, oldest first: a single page would drop the newest ones
+  const findMessages = (page: number) => payload.find({
     collection: 'ticket-messages',
     where: {
       ticket: { equals: ticket.id },
     },
     sort: 'createdAt',
     limit: 100,
+    page,
     depth: 1,
     overrideAccess: false,
     user,
   })
+  const messages = await findMessages(1)
+  for (let page = 2, more = messages.hasNextPage; more; page++) {
+    const next = await findMessages(page)
+    messages.docs.push(...next.docs)
+    more = next.hasNextPage
+  }
 
   // Check if satisfaction survey already exists
   let hasSurvey = false

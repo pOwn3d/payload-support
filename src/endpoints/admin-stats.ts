@@ -228,7 +228,7 @@ export function createAdminStatsEndpoint(slugs: CollectionSlugs): Endpoint {
         }), {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'private, max-age=300, stale-while-revalidate=600',
+            'Cache-Control': 'no-store',
           },
         })
       } catch (error) {

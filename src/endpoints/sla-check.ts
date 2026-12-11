@@ -124,7 +124,7 @@ export function createSlaCheckEndpoint(slugs: CollectionSlugs): Endpoint {
         return new Response(JSON.stringify({ breached, atRisk, checkedAt: nowISO, totalChecked: tickets.length }), {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'private, max-age=60, stale-while-revalidate=120',
+            'Cache-Control': 'no-store',
           },
         })
       } catch (error) {

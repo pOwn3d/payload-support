@@ -16,6 +16,7 @@ import { agentLinkedWhere } from '../utils/teamAccess'
 import { attachmentsField } from './attachmentsField'
 import { createCheckAttachmentOwner, createLinkAttachmentsToTicket } from '../utils/attachmentHooks'
 import { usesSupportAttachments } from '../utils/attachments'
+import { isChannelAddress } from '../utils/channelRecipients'
 
 /**
  * Cross-tenant write guard for support-clients.
@@ -134,7 +135,8 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
       const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 1, overrideAccess: true })
       if (!ticket) return doc
       const client = typeof ticket.client === 'object' ? ticket.client : null
-      if (!client?.email) return doc
+      // A channel contact has no mailbox: send nothing and record no delivery.
+      if (!client?.email || isChannelAddress(client.email)) return doc
 
       // Respect client notification preferences
       if (client.notifyOnReply === false) return doc

@@ -10,7 +10,8 @@ type Provider = (typeof PROVIDERS)[number]
 /**
  * POST /api/support/channels/webhook
  *
- * Inbound social-channel webhook (WhatsApp / Messenger). Accepts a NORMALIZED
+ * Inbound-only social-channel webhook: agent replies are NOT delivered back on the
+ * channel, and no email is sent to the made-up address of the contact. Accepts a NORMALIZED
  * payload `{ provider, from, name?, text }` — a thin adapter maps the provider's
  * raw webhook (Meta X-Hub-Signature-256 etc.) to this shape at the edge. Creates
  * or appends the client's open ticket for that channel.

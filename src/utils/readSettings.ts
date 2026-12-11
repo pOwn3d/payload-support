@@ -71,9 +71,12 @@ export interface UserPrefs {
   signature: string
 }
 
+/** Used when no model is configured. The single default for every AI feature. */
+export const DEFAULT_AI_MODEL = 'claude-haiku-4-5'
+
 export const DEFAULT_SETTINGS: SupportSettings = {
   email: { fromAddress: '', fromName: 'Support', replyToAddress: '' },
-  ai: { provider: 'anthropic', model: 'claude-haiku-4-5-20251001', enableSentiment: true, enableSynthesis: true, enableSuggestion: true, enableRewrite: true },
+  ai: { provider: 'anthropic', model: DEFAULT_AI_MODEL, enableSentiment: true, enableSynthesis: true, enableSuggestion: true, enableRewrite: true },
   sla: { firstResponseMinutes: 120, resolutionMinutes: 1440, businessHoursOnly: true, escalationEmail: '' },
   autoClose: { enabled: true, daysBeforeClose: 7, reminderDaysBefore: 2 },
   features: { ...DEFAULT_TICKETING_FEATURES },

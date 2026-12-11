@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { fetchTicketMessages } from './fetchTicketMessages'
 import type { Message, TimeEntry, ClientInfo, CannedResponse, ActivityEntry, SatisfactionSurvey } from './types'
 import type { RichTextEditorHandle } from './context'
 import { plainTextToEditorHtml } from '../RichTextEditor/plainText'
@@ -27,6 +28,7 @@ import { SkeletonText } from './SkeletonText'
 import { RewriteDropdown } from './RewriteDropdown'
 import { AdminErrorBoundary } from '../../views/shared/ErrorBoundary'
 import { attachedFiles } from '../../portal/attachmentUpload'
+import { isChannelAddress } from '../../utils/channelRecipients'
 import '../../styles/theme.css'
 
 const TicketConversationInner: React.FC = () => {
@@ -69,7 +71,7 @@ const TicketConversationInner: React.FC = () => {
     if (!id) return
     try {
       const [msgRes, timeRes, ticketRes, cannedRes, activityRes, csatRes] = await Promise.all([
-        fetch(`/api/ticket-messages?where[ticket][equals]=${id}&sort=createdAt&limit=200&depth=1`, { credentials: 'include' }),
+        fetchTicketMessages(id),
         fetch(`/api/time-entries?where[ticket][equals]=${id}&sort=-date&limit=50&depth=0`, { credentials: 'include' }),
         fetch(`/api/tickets/${id}?depth=1`, { credentials: 'include' }),
         fetch(`/api/canned-responses?sort=sortOrder&limit=50&depth=0`, { credentials: 'include' }),
@@ -191,11 +193,11 @@ const TicketConversationInner: React.FC = () => {
   // Mark ticket as read by admin
   useEffect(() => {
     if (!id) return
-    fetch(`/api/tickets/${id}`, {
-      method: 'PATCH',
+    fetch('/api/support/mark-read', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ lastAdminReadAt: new Date().toISOString() }),
+      body: JSON.stringify({ ticketId: id }),
     }).catch(() => {})
   }, [id, messages.length]) // re-mark on new messages
 
@@ -261,7 +263,7 @@ const TicketConversationInner: React.FC = () => {
     const poll = async () => {
       try {
         const [msgRes, ticketRes, activityRes] = await Promise.all([
-          fetch(`/api/ticket-messages?where[ticket][equals]=${id}&sort=createdAt&limit=200&depth=1`, { credentials: 'include' }),
+          fetchTicketMessages(id),
           fetch(`/api/tickets/${id}?depth=0`, { credentials: 'include' }),
           fetch(`/api/ticket-activity-log?where[ticket][equals]=${id}&sort=-createdAt&limit=50&depth=0`, { credentials: 'include' }),
         ])
@@ -559,6 +561,13 @@ const TicketConversationInner: React.FC = () => {
                                 const openedAt = msgExt.emailOpenedAt
                                 const sentTo = msgExt.emailSentTo
 
+                                if (isChannelAddress(sentTo || client?.email)) {
+                                  return (
+                                    <span title="Ce contact vient d’un canal et n’a pas de boîte e-mail" style={{ fontSize: '10px', color: '#b45309', fontWeight: 600, cursor: 'help' }}>
+                                      Non envoyé
+                                    </span>
+                                  )
+                                }
                                 if (openedAt) {
                                   const openDate = new Date(openedAt).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' })
                                   return (
@@ -703,7 +712,7 @@ const TicketConversationInner: React.FC = () => {
                               >
                                 Supprimer
                               </button>
-                              {msg.authorType === 'admin' && !msg.isInternal && (
+                              {msg.authorType === 'admin' && !msg.isInternal && !isChannelAddress(client?.email) && (
                                 <button
                                   type="button"
                                   onClick={() => handleResend(msg.id)}

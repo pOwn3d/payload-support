@@ -196,9 +196,8 @@ export interface SupportPluginConfig {
   userCollectionSlug?: string
 
   /**
-   * Restrict Google OAuth auto-registration to specific email domains.
-   * When set and non-empty, only emails matching one of these domains can
-   * create an account via OAuth. Existing accounts are unaffected.
+   * Email domains for which Google sign-in may create an account. Unset or
+   * empty: it creates none. Existing accounts sign in either way.
    * Example: ['acme.com', 'partner.org']
    */
   allowedEmailDomains?: string[]
