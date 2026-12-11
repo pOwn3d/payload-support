@@ -3,7 +3,7 @@ import { isolateObjectProperty, type Payload } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { dbDelete } from '../utils/db'
 import { agentLinkedWhere } from '../utils/teamAccess'
-import { lockTicketRow, rollbackHooks, serverReq } from '../utils/transaction'
+import { assertTransactionAlive, lockTicketRow, rollbackHooks, serverReq } from '../utils/transaction'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -63,23 +63,28 @@ async function recalculateTicketTime(
   else await payload.update({ ...write, overrideAccess: true })
 }
 
-/** Ticket rollups waiting their turn, per delete operation then per ticket. */
+/** Ticket rollups waiting their turn, per operation then per ticket. */
 const queuedRollups = new WeakMap<PayloadRequest, Map<string, Promise<void>>>()
 
 /**
- * Entries selected in their list are deleted side by side, on one `req`. Ticket
- * updates that overlap duplicate its `hasMany` rows, so they take turns.
+ * Entries selected in their list are edited, moved or deleted side by side, on one
+ * `req`. Ticket updates that overlap duplicate its `hasMany` rows, so they take turns.
  */
 function recalculateInTurn(
   slugs: CollectionSlugs,
   ticketId: number | string,
   req: PayloadRequest,
+  direct = false,
 ): Promise<void> {
   const queue = queuedRollups.get(req) ?? new Map<string, Promise<void>>()
   queuedRollups.set(req, queue)
   // A `req` of its own: a ticket hook deleting an entry with the one it was
   // given would otherwise wait for the very update it runs in.
-  const run = () => recalculateTicketTime(req.payload, slugs, ticketId, isolateObjectProperty(req, ['context']))
+  const run = async () => {
+    // A turn that failed may have rolled the transaction back: write nothing outside it.
+    await assertTransactionAlive(req)
+    await recalculateTicketTime(req.payload, slugs, ticketId, isolateObjectProperty(req, ['context']), direct)
+  }
   const turn = (queue.get(String(ticketId)) ?? Promise.resolve()).then(run, run)
   queue.set(String(ticketId), turn)
   return turn
@@ -164,9 +169,9 @@ function createRecalculateTicketTime(slugs: CollectionSlugs): CollectionAfterCha
     const previous = previousDoc?.ticket
     const previousId = previous && typeof previous === 'object' ? previous.id : previous
     if (previousId && String(previousId) !== String(ticketId)) {
-      await recalculateTicketTime(req.payload, slugs, previousId, req, true)
+      await recalculateInTurn(slugs, previousId, req, true)
     }
-    await recalculateTicketTime(req.payload, slugs, ticketId, req)
+    await recalculateInTurn(slugs, ticketId, req)
   }
 }
 

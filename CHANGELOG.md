@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Changing the duration of several time entries at once, or moving them to another ticket, no longer
+  duplicates the tags of the ticket (which blocked its next edits): the writes of its total now take
+  turns, as for a bulk deletion. This does not cover separate requests sent at the same time on one
+  ticket, on a database without transactions (the SQLite default). Tags already duplicated are not
+  repaired by the upgrade.
+
 ## [7.1.0] - 2026-12-11
 
 **Billed amounts change.** Compare the periods you have not invoiced yet before relying on them.

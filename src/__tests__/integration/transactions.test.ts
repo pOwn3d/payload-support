@@ -319,6 +319,27 @@ describe('ticket workflow on a transactional database', () => {
   const moments = [['after the others are done', 400], ['while the others are running', 0]] as const
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+  it('writes no total outside the transaction once a bulk time edit is rolled back', async () => {
+    const t = await open()
+    for (const duration of [10, 20, 30]) {
+      await payload.create({ collection: 'time-entries', data: { ticket: t.id, duration, date: new Date().toISOString() } as any, context: { skipAutomation: true }, overrideAccess: true })
+    }
+    let writes = 0
+    const hooks = payload.collections.tickets.config.hooks.beforeChange
+    hooks.push(async ({ data, originalDoc }) => {
+      if (originalDoc?.id !== t.id) return data
+      writes++
+      throw new Error('rollup refused')
+    })
+    try {
+      await expect(payload.update({ collection: 'time-entries', where: { ticket: { equals: t.id } }, data: { duration: 5 } as any, overrideAccess: true })).rejects.toThrow()
+    } finally {
+      hooks.pop()
+    }
+    expect(writes).toBe(1)
+    expect((await read(t.id)).totalTimeMinutes).toBe(60)
+  }, 15_000)
+
   it.each(moments)('announces no ticket as updated when a bulk update is rolled back %s', async (_label, delay) => {
     const subject = `bulk update ${delay}`
     const tickets = await four(subject)
