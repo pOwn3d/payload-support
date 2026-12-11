@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [7.0.0] - unreleased
+## [7.0.0] - 2026-12-11
 
 **Breaking.** Upgrading is recommended: account permissions, portal visibility and attachment access
 are stricter. Check [Upgrading](README.md#upgrading) before you start: higher version floors, and,
