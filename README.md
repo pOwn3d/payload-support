@@ -167,7 +167,9 @@ pnpm dev
 ```
 
 Open `/admin/support/inbox` for the agent inbox and `/admin/support/settings` to pick the AI
-provider, the sender addresses, the SLA targets and the runtime feature flags.
+provider, the sender addresses, the SLA targets and the runtime feature flags. The SLA delays apply
+to new tickets that no SLA policy matches (`0` sets no deadline); business hours are Monday to Friday,
+9:00-18:00 in the time zone chosen there (`Europe/Paris` by default).
 
 > **The client portal is not a route the plugin mounts.** `/support` returns 404 until you copy the
 > portal template into your own `app/` directory — see
@@ -518,7 +520,7 @@ supportPlugin({
 |---|---|---|
 | `sms` | `{ adapter, buildMessage? }` | Sends an SMS alongside the client notification. |
 | `digests` | `boolean` | **Inert** — no code reads it. `notification-queue` and `POST /api/support/process-digests` are registered unconditionally. |
-| `inboundEmail` | `{ handle, secret?, secretHeader? }` | Registers `POST /api/support-webhook/inbound-email`, validated and rate-limited by the plugin. |
+| `inboundEmail` | `{ handle, secret?, secretHeader? }` | Registers `POST /api/support-webhook/inbound-email`, validated and rate-limited by the plugin. Client emails invite a reply by email only when it is set. |
 | `aiTitles` | `{ generate }` | Registers `POST /api/support/ticket-title` and `POST /api/support/generate-missing-titles`, and adds the title fields on clients. |
 | `aiSummaries` | `{ generate }` | Overrides the default resolved-ticket synthesis generator. |
 | `detailedBilling` | `boolean` | Adds the billing-line fields and their invoicing state. |
@@ -1121,6 +1123,10 @@ npx payload run node_modules/@consilioweb/payload-support/scripts/copy-attachmen
 
 The old files and references stay in `media`. Files kept on remote storage are not read by this
 script: they are reported as failed.
+
+**SLA and emails.** The delays of the Settings screen now apply to new tickets without a policy, and
+business hours follow the configured time zone: check both before upgrading. If you handle inbound
+email without `capabilities.inboundEmail`, client emails stop inviting a reply by email.
 
 ### 5.x → 6.0
 

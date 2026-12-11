@@ -3,9 +3,14 @@
 /**
  * Data remediation for `slaResolutionBreached` flags written in error.
  *
- * NOT meant to be run directly: it is spawned through `payload run`, which puts
- * the TypeScript loader and the environment in place so the host's
- * `payload.config.ts` can be imported. See the usage banner at the bottom.
+ * Usage, from the host project root:
+ *   npx support-audit-sla                      report only, nothing is written
+ *   npx support-audit-sla --fix                clear the false flags
+ *   npx support-audit-sla --tickets=<slug>     renamed tickets collection
+ *
+ * It restarts itself through `payload run`, which puts the TypeScript loader and
+ * the environment in place so the host's `payload.config.ts` can be imported.
+ * Calling `payload run` yourself, put the options after a `--`.
  *
  * WHY THIS EXISTS
  * ---------------
@@ -50,7 +55,9 @@
 
 import { getPayload } from 'payload'
 import { findConfig } from 'payload/node'
-import { pathToFileURL } from 'node:url'
+import { spawnSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const args = process.argv.slice(2)
 const APPLY = args.includes('--fix')
@@ -167,7 +174,16 @@ async function main() {
   console.log(`\n  Cleared ${repaired} of ${falseFlags.length} false flag(s).\n`)
 }
 
-main()
+const SELF = fileURLToPath(import.meta.url)
+
+// Run directly (the `support-audit-sla` bin): go through `payload run`.
+if (process.argv[1] && realpathSync(process.argv[1]) === SELF) {
+  const result = spawnSync('npx', ['payload', 'run', SELF, '--', ...args], { stdio: 'inherit' })
+  process.exit(result.status ?? 1)
+}
+
+// Awaited at the top level: `payload run` exits as soon as the import settles.
+await main()
   .then(() => process.exit(0))
   .catch((err) => {
     console.error('\n  audit-sla-breaches failed:', err)

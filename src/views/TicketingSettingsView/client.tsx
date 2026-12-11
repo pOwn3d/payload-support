@@ -8,6 +8,7 @@ import { DEFAULT_FEATURES, type TicketingFeatures } from '../../components/Ticke
 import { useFeatures } from '../../components/TicketConversation/hooks/useFeatures'
 import { useTranslation } from '../../components/TicketConversation/hooks/useTranslation'
 import ts from '../../styles/TicketingSettings.module.scss'
+import { DEFAULT_TIME_ZONE } from '../../utils/timeZone'
 
 /* ============================================
  * Types
@@ -40,6 +41,7 @@ interface SLASettings {
   firstResponseMinutes: number
   resolutionMinutes: number
   businessHoursOnly: boolean
+  timeZone: string
   escalationEmail: string
 }
 
@@ -84,6 +86,7 @@ const DEFAULT_SETTINGS: AllSettings = {
     firstResponseMinutes: 120,
     resolutionMinutes: 1440,
     businessHoursOnly: true,
+    timeZone: DEFAULT_TIME_ZONE,
     escalationEmail: '',
   },
   autoClose: {
@@ -722,6 +725,21 @@ export const TicketingSettingsClient: React.FC = () => {
             </div>
           </div>
         </div>
+
+        <FieldRow label={t('settingsView.slaTimeZone')} description={t('settingsView.slaTimeZoneDesc')}>
+          {(id) => (
+            <select
+              id={id}
+              value={settings.sla.timeZone}
+              onChange={(e) => updateSLA('timeZone', e.target.value)}
+              className={ts.input}
+            >
+              {[...new Set([settings.sla.timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])].map((zone) => (
+                <option key={zone} value={zone}>{zone}</option>
+              ))}
+            </select>
+          )}
+        </FieldRow>
 
         <div className={ts.separator} />
 

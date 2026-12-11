@@ -1,5 +1,6 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import type { SupportCapabilities } from '../types'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { escapeHtml, emailWrapper, emailParagraph, emailButton } from '../utils/emailTemplate'
@@ -38,7 +39,11 @@ function formatFr(date: Date, withTime: boolean): string {
  *
  * Admin-only, rate-limited.
  */
-export function createSendReminderEndpoint(slugs: CollectionSlugs, store?: RateLimitStore): Endpoint {
+export function createSendReminderEndpoint(
+  slugs: CollectionSlugs,
+  store?: RateLimitStore,
+  capabilities?: SupportCapabilities,
+): Endpoint {
   const reminderLimiter = new RateLimiter(60 * 60 * 1000, 30, store, 'send-reminder')
   return {
     path: '/support/send-reminder',
@@ -143,7 +148,7 @@ export function createSendReminderEndpoint(slugs: CollectionSlugs, store?: RateL
               `<strong>Sans retour de votre part, ce ticket sera automatiquement clôturé le ${escapeHtml(deadlineLabel)}.</strong>`,
             ),
             emailParagraph(
-              `Si vous avez encore besoin d'assistance, il vous suffit de répondre à ce message — votre réponse maintiendra le ticket ouvert.`,
+              `Si vous avez encore besoin d'assistance, il vous suffit de ${capabilities?.inboundEmail ? 'répondre à ce message' : 'répondre depuis votre espace support'} — votre réponse maintiendra le ticket ouvert.`,
             ),
             emailButton('Répondre au ticket', portalUrl, 'primary'),
           ].join(''), {

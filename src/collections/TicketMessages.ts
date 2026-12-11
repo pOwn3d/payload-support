@@ -7,6 +7,7 @@ import { createAdminNotification } from '../utils/adminNotification'
 import { dispatchWebhook } from '../utils/webhookDispatcher'
 import { readSupportSettings } from '../utils/readSettings'
 import { createCheckSlaOnReply } from '../hooks/checkSLA'
+import { isNewlyPublished } from '../utils/publishedMessages'
 import { resolveAccessibleTicketIds } from '../utils/ticketAccess'
 import { sanitizeMessageHtml } from '../utils/sanitizeHtml'
 import { queueClientNotification } from '../utils/notificationQueue'
@@ -133,7 +134,7 @@ function createAutoUpdateStatus(slugs: CollectionSlugs): CollectionAfterChangeHo
   }
 }
 
-function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
+function createNotifyClient(slugs: CollectionSlugs, replyByEmail: boolean): CollectionAfterChangeHook {
   return async ({ doc, operation, req }) => {
     if (operation !== 'create') return doc
     if (doc.authorType !== 'admin' || doc.isInternal || doc.skipNotification) return doc
@@ -201,7 +202,9 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
                 ? [emailParagraph(`Pièce(s) jointe(s) : ${doc.attachments.length}, à consulter dans votre espace support.`)]
                 : []),
               emailButton('Consulter le ticket', portalUrl),
-              emailParagraph('<span style="font-size: 13px; color: #6b7280;">Vous pouvez egalement repondre directement a cet email. Votre message sera automatiquement ajoute au ticket.</span>'),
+              emailParagraph(`<span style="font-size: 13px; color: #6b7280;">${replyByEmail
+                ? 'Vous pouvez egalement repondre directement a cet email. Votre message sera automatiquement ajoute au ticket.'
+                : 'Pour répondre, passez par votre espace support.'}</span>`),
               emailTrackingPixel(ticketId, doc.id),
             ].join(''), {
               kind: 'reply',
@@ -227,8 +230,8 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
 }
 
 function createTrackFirstResponse(slugs: CollectionSlugs): CollectionAfterChangeHook {
-  return async ({ doc, operation, req }) => {
-    if (operation !== 'create' || doc.authorType !== 'admin' || doc.isInternal) return doc
+  return async ({ doc, previousDoc, operation, req }) => {
+    if (!isNewlyPublished(doc, previousDoc, operation) || doc.authorType !== 'admin' || doc.isInternal) return doc
     try {
       const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
       const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 0, overrideAccess: true, req: serverReq(req) })
@@ -618,7 +621,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
         ...(options?.capabilities?.sms ? [createSmsNotification(slugs, options.capabilities.sms)] : []),
         ...(usesSupportAttachments(slugs) ? [createLinkAttachmentsToTicket(slugs)] : []),
         createAutoUpdateStatus(slugs),
-        createNotifyClient(slugs),
+        createNotifyClient(slugs, Boolean(options?.capabilities?.inboundEmail)),
         createTrackFirstResponse(slugs),
         createCheckSlaOnReply(slugs, notificationSlug),
         createSyncTicketReplyToChat(slugs),

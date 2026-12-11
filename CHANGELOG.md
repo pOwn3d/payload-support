@@ -13,6 +13,7 @@ portal copy for attachments.
 
 ### Added
 
+- **Time zone** of business hours on the Settings screen (`sla.timeZone`, default `Europe/Paris`).
 - `ticket-attachments` collection: private storage for the files of messages and pending emails,
   with the `attachments` option, `collectionSlugs.media` / `collectionSlugs.attachments`, and
   `GET /support/attachment-target`.
@@ -23,6 +24,14 @@ portal copy for attachments.
 
 ### Changed
 
+- **The SLA delays of the Settings screen now apply.** With `features.sla` on, a new ticket that no
+  policy matches gets its deadlines from them (by default 2 h and 24 h of business time). Set a
+  delay to `0` to get no deadline. Existing tickets are not touched.
+- Business hours are counted in the configured time zone, no longer in the zone of the server.
+- A scheduled reply counts as the first response when it is sent, not when it is written.
+- `/support/sla-check` also watches escalated tickets.
+- Client emails only invite a reply by email when `capabilities.inboundEmail` is set. If you handle
+  inbound email outside this option, they now point to the support portal instead.
 - **Higher version floors.** The ranges below no longer accept a release of these packages that had
   a security fix published by 10 December 2026. Their own dependencies are not covered.
 
@@ -79,6 +88,9 @@ portal copy for attachments.
 
 ### Fixed
 
+- `support-uninstall --confirm` and `support-audit-sla --fix` had no effect: `payload run` dropped
+  the options and exited before the script finished. `npx support-audit-sla` now runs as is; if you
+  call `payload run` yourself, put the options after `--`.
 - Verifying a two-step sign-in code answered 500 on SQLite. **Upgrading does not repair the accounts
   already hit by this**: run the check in [Upgrading](README.md#sqlite-accounts-hit-by-the-two-step-500).
 - Files added to a reply in the ticket view are attachments of the message, not links in its text.
@@ -239,7 +251,7 @@ changes runtime behaviour.
   ```bash
   npx payload run node_modules/@consilioweb/payload-support/scripts/audit-sla-breaches.mjs
   # then, once you have read the list:
-  npx payload run node_modules/@consilioweb/payload-support/scripts/audit-sla-breaches.mjs --fix
+  npx payload run node_modules/@consilioweb/payload-support/scripts/audit-sla-breaches.mjs -- --fix
   ```
 
 - Eight tests pinning the script's decision rule and its safety properties — that

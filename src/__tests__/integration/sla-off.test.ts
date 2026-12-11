@@ -37,6 +37,9 @@ describe('plugin with SLA turned off', () => {
 
     const stored: any = await payload.findByID({ collection: 'tickets', id: ticket.id, depth: 0, overrideAccess: true })
     expect(stored.status).toBe('resolved')
+    // The delays of the Settings screen do not apply either.
+    expect(stored.slaFirstResponseDue).toBeFalsy()
+    expect(stored.slaResolutionDue).toBeFalsy()
     expect(find.mock.calls.map(([args]) => String(args.collection))).not.toContain('sla-policies')
     find.mockRestore()
   }, 60_000)

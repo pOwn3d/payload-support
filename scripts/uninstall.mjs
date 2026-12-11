@@ -138,7 +138,8 @@ function main() {
     // exactly what `payload run` sets up. Spawning it beats reimplementing a
     // TypeScript loader here.
     const dataScript = path.join(HERE, 'uninstall-data.mjs')
-    const args = ['payload', 'run', dataScript]
+    // `payload run` drops every `--option` unless it comes after a `--`.
+    const args = ['payload', 'run', dataScript, '--']
     if (confirm) args.push('--confirm')
     if (keepData) args.push('--keep-data')
     if (extraSlugs) args.push(extraSlugs)
@@ -148,7 +149,7 @@ function main() {
       console.log('')
       console.log('    Could not run the data step through `npx payload run`.')
       console.log('    Run it by hand from your project root:')
-      console.log(`      npx payload run ${dataScript} ${confirm ? '--confirm' : ''}`)
+      console.log(`      npx ${args.join(' ')}`)
       console.log('')
     }
   }

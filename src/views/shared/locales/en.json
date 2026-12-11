@@ -664,6 +664,8 @@
     "minutes": "minutes",
     "businessHoursOnly": "Business hours only",
     "businessHoursDesc": "SLA countdown pauses outside business hours (Mon-Fri, 9am-6pm)",
+    "slaTimeZone": "Time zone",
+    "slaTimeZoneDesc": "Zone in which business hours are counted",
     "escalationEmail": "Escalation email",
     "escalationEmailDesc": "Address notified when SLA is exceeded",
     "autoCloseTitle": "Automatic closure",

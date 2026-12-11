@@ -5,99 +5,102 @@ import { emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplat
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFindByID, dbFind, dbUpdate } from '../utils/db'
 import { onceCommitted, serverReq } from '../utils/transaction'
+import { wallClock } from '../utils/timeZone'
+import { isNewlyPublished } from '../utils/publishedMessages'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyDoc = any
 
 /**
  * Calculate a business-hours deadline from a start date.
- * Business hours: Mon-Fri, 9:00-18:00 (Europe/Paris).
+ * Business hours: Mon-Fri, 9:00-18:00 in `timeZone`, whatever the zone of the server.
  * @param start - start date
  * @param minutes - number of business-hour minutes to add
+ * @param timeZone - IANA zone name, Europe/Paris by default
  * @returns deadline date
  */
-export function calculateBusinessHoursDeadline(start: Date, minutes: number): Date {
+export function calculateBusinessHoursDeadline(start: Date, minutes: number, timeZone?: string): Date {
   const BUSINESS_START = 9
   const BUSINESS_END = 18
 
   let remaining = minutes
-  const current = new Date(start)
+  const zone = wallClock(timeZone)
+  const current = zone.toWall(start)
 
   // If start is outside business hours, move to next business period
-  current.setMilliseconds(0)
-  current.setSeconds(0)
+  current.setUTCSeconds(0, 0)
   moveToBusinessHours(current, BUSINESS_START, BUSINESS_END)
 
   while (remaining > 0) {
-    const day = current.getDay() // 0=Sun, 6=Sat
+    const day = current.getUTCDay() // 0=Sun, 6=Sat
 
     // Skip weekends
     if (day === 0) {
-      current.setDate(current.getDate() + 1)
-      current.setHours(BUSINESS_START, 0, 0, 0)
+      current.setUTCDate(current.getUTCDate() + 1)
+      current.setUTCHours(BUSINESS_START, 0, 0, 0)
       continue
     }
     if (day === 6) {
-      current.setDate(current.getDate() + 2)
-      current.setHours(BUSINESS_START, 0, 0, 0)
+      current.setUTCDate(current.getUTCDate() + 2)
+      current.setUTCHours(BUSINESS_START, 0, 0, 0)
       continue
     }
 
     // Calculate remaining minutes in the current business day
-    const currentMinuteOfDay = current.getHours() * 60 + current.getMinutes()
+    const currentMinuteOfDay = current.getUTCHours() * 60 + current.getUTCMinutes()
     const endOfDayMinute = BUSINESS_END * 60
     const minutesLeftToday = Math.max(0, endOfDayMinute - currentMinuteOfDay)
 
     if (remaining <= minutesLeftToday) {
       // Deadline falls within today
-      current.setMinutes(current.getMinutes() + remaining)
+      current.setUTCMinutes(current.getUTCMinutes() + remaining)
       remaining = 0
     } else {
       // Consume the rest of today and move to next business day
       remaining -= minutesLeftToday
-      current.setDate(current.getDate() + 1)
-      current.setHours(BUSINESS_START, 0, 0, 0)
+      current.setUTCDate(current.getUTCDate() + 1)
+      current.setUTCHours(BUSINESS_START, 0, 0, 0)
     }
   }
 
-  return current
+  return zone.fromWall(current)
 }
 
 /**
  * Move a date forward to the next business-hours period if currently outside.
  */
 function moveToBusinessHours(date: Date, startHour: number, endHour: number): void {
-  const day = date.getDay()
-  const hour = date.getHours()
+  const day = date.getUTCDay()
+  const hour = date.getUTCHours()
 
   // Weekend -> next Monday
   if (day === 0) {
-    date.setDate(date.getDate() + 1)
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() + 1)
+    date.setUTCHours(startHour, 0, 0, 0)
     return
   }
   if (day === 6) {
-    date.setDate(date.getDate() + 2)
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() + 2)
+    date.setUTCHours(startHour, 0, 0, 0)
     return
   }
 
   // Before business hours -> move to start
   if (hour < startHour) {
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCHours(startHour, 0, 0, 0)
     return
   }
 
   // After business hours -> next business day
   if (hour >= endHour) {
-    date.setDate(date.getDate() + 1)
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() + 1)
+    date.setUTCHours(startHour, 0, 0, 0)
     // Skip weekend if needed
-    const newDay = date.getDay()
+    const newDay = date.getUTCDay()
     if (newDay === 6) {
-      date.setDate(date.getDate() + 2)
+      date.setUTCDate(date.getUTCDate() + 2)
     } else if (newDay === 0) {
-      date.setDate(date.getDate() + 1)
+      date.setUTCDate(date.getUTCDate() + 1)
     }
   }
 }
@@ -309,29 +312,40 @@ export function createAssignSlaDeadlines(slugs: CollectionSlugs, notificationSlu
 
     if (!isCreate && !policyChanged) return doc
 
+    // `features.sla: false`: no policy, and no deadline from the settings either.
+    if (!payload.collections[slugs.slaPolicies as never]) return doc
+
     try {
       const policy = await resolveSlaPolicy(payload, doc, slugs, req)
-      if (!policy) return doc
+      // Without a policy, the delays of the Settings screen apply to new tickets
+      // only: an existing ticket keeps the deadlines it has.
+      if (!policy && !isCreate) return doc
 
+      const { sla } = await readSupportSettings(payload, undefined, serverReq(req))
       const createdAt = new Date(doc.createdAt as string)
-      const businessOnly = policy.businessHoursOnly as boolean
-      const firstResponseMinutes = policy.firstResponseTime as number
-      const resolutionMinutes = policy.resolutionTime as number
+      const businessOnly = policy ? (policy.businessHoursOnly as boolean) : sla.businessHoursOnly
+      const firstResponseMinutes = (policy ? policy.firstResponseTime : sla.firstResponseMinutes) as number
+      const resolutionMinutes = (policy ? policy.resolutionTime : sla.resolutionMinutes) as number
 
-      const calcDeadline = businessOnly ? calculateBusinessHoursDeadline : calculateCalendarDeadline
+      const calcDeadline = (minutes: number): string => (businessOnly
+        ? calculateBusinessHoursDeadline(createdAt, minutes, sla.timeZone)
+        : calculateCalendarDeadline(createdAt, minutes)
+      ).toISOString()
 
-      const slaFirstResponseDue = calcDeadline(createdAt, firstResponseMinutes).toISOString()
-      const slaResolutionDue = calcDeadline(createdAt, resolutionMinutes).toISOString()
-
+      // The settings only fill a deadline the ticket was not created with, and a
+      // delay left at zero there sets none.
+      const applies = (key: string, minutes: number): boolean =>
+        Boolean(policy) || (minutes > 0 && !field(doc, key))
       const updateData: Record<string, unknown> = {
-        slaFirstResponseDue,
-        slaResolutionDue,
+        ...(applies('slaFirstResponseDue', firstResponseMinutes) ? { slaFirstResponseDue: calcDeadline(firstResponseMinutes) } : {}),
+        ...(applies('slaResolutionDue', resolutionMinutes) ? { slaResolutionDue: calcDeadline(resolutionMinutes) } : {}),
       }
 
       // Also link default policy if none was explicitly set
-      if (!field(doc, 'slaPolicy') && policy.id) {
+      if (!field(doc, 'slaPolicy') && policy?.id) {
         updateData.slaPolicy = policy.id
       }
+      if (Object.keys(updateData).length === 0) return doc
 
       await dbUpdate(payload, slugs.tickets, {
         id: doc.id,
@@ -443,8 +457,8 @@ export function createPauseSlaOnHold(slugs: CollectionSlugs): CollectionAfterCha
  * Runs as afterChange on ticket-messages collection.
  */
 export function createCheckSlaOnReply(slugs: CollectionSlugs, notificationSlug = 'admin-notifications'): CollectionAfterChangeHook {
-  return async ({ doc, operation, req }) => {
-    if (operation !== 'create') return doc
+  return async ({ doc, previousDoc, operation, req }) => {
+    if (!isNewlyPublished(doc, previousDoc, operation)) return doc
     if (doc.authorType !== 'admin' || doc.isInternal) return doc
 
     try {

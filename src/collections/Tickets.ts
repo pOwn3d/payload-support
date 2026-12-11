@@ -356,7 +356,7 @@ function createNotifyOnAssignment(slugs: CollectionSlugs): CollectionAfterChange
   }
 }
 
-function createNotifyClientOnResolve(slugs: CollectionSlugs): CollectionAfterChangeHook {
+function createNotifyClientOnResolve(slugs: CollectionSlugs, replyByEmail: boolean): CollectionAfterChangeHook {
   return async ({ doc, previousDoc, operation, req }) => {
     if (operation !== 'update' || !previousDoc) return doc
     if (previousDoc.status === doc.status || doc.status !== 'resolved') return doc
@@ -393,7 +393,9 @@ function createNotifyClientOnResolve(slugs: CollectionSlugs): CollectionAfterCha
         html: emailWrapper(`Votre ticket a ete resolu`, [
           emailParagraph(`Bonjour <strong>${escapeHtml(clientData.firstName || '')}</strong>,`),
           emailParagraph(`Votre ticket <strong>${escapeHtml(ticketNumber)}</strong> — <em>${escapeHtml(String(subject))}</em> — a ete resolu.`),
-          emailParagraph('Si le probleme persiste ou si vous avez une question, repondez simplement a cet email pour rouvrir le ticket.'),
+          emailParagraph(replyByEmail
+            ? 'Si le probleme persiste ou si vous avez une question, repondez simplement a cet email pour rouvrir le ticket.'
+            : 'Si le problème persiste ou si vous avez une question, répondez depuis votre espace support pour rouvrir le ticket.'),
           emailButton('Consulter le ticket', ticketUrl),
         ].join(''), {
           kind: 'system',
@@ -970,7 +972,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
         createCheckSlaOnResolve(slugs, notificationSlug),
         createLogTicketActivity(slugs),
         createNotifyOnAssignment(slugs),
-        createNotifyClientOnResolve(slugs),
+        createNotifyClientOnResolve(slugs, Boolean(capabilities?.inboundEmail)),
         createTicketStatusEmail(slugs),
         createNotifyAdminOnNewTicket(slugs, notificationSlug),
         createDispatchWebhookOnTicket(slugs),

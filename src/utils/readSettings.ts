@@ -6,6 +6,7 @@ import {
   projectAutoClose,
   type TicketingFeatures,
 } from './features'
+import { DEFAULT_TIME_ZONE } from './timeZone'
 
 export const SUPPORT_SETTINGS_PREF_KEY = 'support-settings'
 const PREF_KEY = SUPPORT_SETTINGS_PREF_KEY
@@ -60,7 +61,8 @@ export function resolveStaffPrefSlug(payload: Payload, staffSlug?: string): stri
 export interface SupportSettings {
   email: { fromAddress: string; fromName: string; replyToAddress: string }
   ai: { provider: string; model: string; enableSentiment: boolean; enableSynthesis: boolean; enableSuggestion: boolean; enableRewrite: boolean }
-  sla: { firstResponseMinutes: number; resolutionMinutes: number; businessHoursOnly: boolean; escalationEmail: string }
+  /** `timeZone` (IANA name) is the zone business hours are counted in. */
+  sla: { firstResponseMinutes: number; resolutionMinutes: number; businessHoursOnly: boolean; timeZone?: string; escalationEmail: string }
   autoClose: { enabled: boolean; daysBeforeClose: number; reminderDaysBefore: number }
   /** Ticketing feature flags — server-authoritative since 2.1 (used to be per-browser localStorage). */
   features: TicketingFeatures
@@ -77,7 +79,7 @@ export const DEFAULT_AI_MODEL = 'claude-haiku-4-5'
 export const DEFAULT_SETTINGS: SupportSettings = {
   email: { fromAddress: '', fromName: 'Support', replyToAddress: '' },
   ai: { provider: 'anthropic', model: DEFAULT_AI_MODEL, enableSentiment: true, enableSynthesis: true, enableSuggestion: true, enableRewrite: true },
-  sla: { firstResponseMinutes: 120, resolutionMinutes: 1440, businessHoursOnly: true, escalationEmail: '' },
+  sla: { firstResponseMinutes: 120, resolutionMinutes: 1440, businessHoursOnly: true, timeZone: DEFAULT_TIME_ZONE, escalationEmail: '' },
   autoClose: { enabled: true, daysBeforeClose: 7, reminderDaysBefore: 2 },
   features: { ...DEFAULT_TICKETING_FEATURES },
 }

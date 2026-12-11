@@ -26,7 +26,7 @@ export function createSlaCheckEndpoint(slugs: CollectionSlugs): Endpoint {
         const { docs: tickets } = await dbFind(payload, slugs.tickets, {
           where: withScope({
             and: [
-              { status: { in: ['open', 'waiting_client'] } },
+              { status: { in: ['open', 'waiting_client', 'escalated'] } },
               {
                 or: [
                   { slaFirstResponseDue: { exists: true } },

@@ -187,7 +187,7 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
   if (!f || f.sla !== false) endpoints.push(createSlaCheckEndpoint(slugs))
   if (!f || f.autoClose !== false) {
     endpoints.push(createAutoCloseEndpoint(slugs))
-    endpoints.push(createSendReminderEndpoint(slugs, rateLimitStore))
+    endpoints.push(createSendReminderEndpoint(slugs, rateLimitStore, options?.capabilities))
   }
   if (!f || f.customStatuses !== false) endpoints.push(createStatusesEndpoint(slugs))
   if (!f || f.macros !== false) endpoints.push(createApplyMacroEndpoint(slugs))
@@ -209,7 +209,7 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
   if (!f || f.emailTracking !== false) {
     endpoints.push(createEmailStatsEndpoint(slugs, rateLimitStore), createTrackOpenEndpoint(slugs))
   }
-  if (!f || f.pendingEmails !== false) endpoints.push(createPendingEmailsProcessEndpoint(slugs))
+  if (!f || f.pendingEmails !== false) endpoints.push(createPendingEmailsProcessEndpoint(slugs, options?.capabilities))
   if (!f || f.scheduledReplies !== false) endpoints.push(createProcessScheduledEndpoint(slugs))
   if (!f || f.snooze !== false) endpoints.push(createProcessSnoozeEndpoint(slugs))
   // Opt-in, unlike the flags above: no flags at all means no MCP access.

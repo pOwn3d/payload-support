@@ -174,7 +174,8 @@ async function main() {
   process.exit(0)
 }
 
-main().catch((err) => {
+// Awaited at the top level: `payload run` exits as soon as the import settles.
+await main().catch((err) => {
   console.error('')
   console.error('  Uninstall failed:', err)
   console.error('')

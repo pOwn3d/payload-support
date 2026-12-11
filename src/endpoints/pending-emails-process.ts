@@ -1,5 +1,6 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import type { SupportCapabilities } from '../types'
 import { copyAttachmentRows } from '../utils/attachments'
 import { escapeHtml } from '../utils/emailTemplate'
 import { requireAdmin, handleAuthError } from '../utils/auth'
@@ -10,7 +11,7 @@ import { dbFindByID, dbCreate, dbUpdate } from '../utils/db'
  * POST /api/support/pending-emails/:id/process
  * Admin-only endpoint to process a pending email.
  */
-export function createPendingEmailsProcessEndpoint(slugs: CollectionSlugs): Endpoint {
+export function createPendingEmailsProcessEndpoint(slugs: CollectionSlugs, capabilities?: SupportCapabilities): Endpoint {
   return {
     path: '/support/pending-emails/:id/process',
     method: 'post',
@@ -123,7 +124,7 @@ export function createPendingEmailsProcessEndpoint(slugs: CollectionSlugs): Endp
                 <p>Votre demande a été enregistrée sous le numéro <strong>${newTicket.ticketNumber}</strong>.</p>
                 <p>Sujet : ${escapeHtml(pendingEmail.subject)}</p>
                 <p><a href="${portalUrl}">Accéder à mon espace</a></p>
-                <p style="font-size: 14px; color: #666;">Vous pouvez aussi répondre directement à cet email.</p>
+                ${capabilities?.inboundEmail ? '<p style="font-size: 14px; color: #666;">Vous pouvez aussi répondre directement à cet email.</p>' : ''}
               </div>`,
             })
           } catch (err) {
