@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildTestPayload } from './buildTestPayload'
+import { twoFactorProofCookie } from '../../utils/twoFactorChallenge'
 
 const PW = 'test-pw-12345'
 
@@ -23,14 +24,30 @@ describe('2FA enforcement (P0-2)', () => {
       payload.login({ collection: 'support-clients', data: { email: '2fa@example.com', password: PW } }),
     ).rejects.toThrow(/2FA_REQUIRED/)
 
-    // Fresh marker → login succeeds.
-    await payload.update({ collection: 'support-clients', id: c.id, data: { twoFactorVerifiedAt: new Date().toISOString() }, overrideAccess: true })
-    const ok = await payload.login({ collection: 'support-clients', data: { email: '2fa@example.com', password: PW } })
+    // Fresh marker + the proof cookie issued with it → login succeeds.
+    const verifiedAt = new Date()
+    await payload.update({ collection: 'support-clients', id: c.id, data: { twoFactorVerifiedAt: verifiedAt.toISOString() }, overrideAccess: true })
+    const req = { headers: new Headers({ cookie: twoFactorProofCookie(c.id, verifiedAt).split(';')[0] as string }) }
+    const ok = await payload.login({ collection: 'support-clients', data: { email: '2fa@example.com', password: PW }, req })
     expect(ok.token).toBeTruthy()
 
-    // Marker is single-use → the next login is blocked again.
+    // Marker is single-use → the same proof no longer opens a session.
     await expect(
-      payload.login({ collection: 'support-clients', data: { email: '2fa@example.com', password: PW } }),
+      payload.login({ collection: 'support-clients', data: { email: '2fa@example.com', password: PW }, req }),
+    ).rejects.toThrow(/2FA_REQUIRED/)
+  }, 60_000)
+
+  it('refuses a verification older than five minutes', async () => {
+    const payload = await buildTestPayload()
+    const verifiedAt = new Date(Date.now() - 6 * 60 * 1000)
+    const c = await payload.create({
+      collection: 'support-clients',
+      data: { email: 'late@example.com', password: PW, firstName: 'L', lastName: 'T', company: 'C', twoFactorEnabled: true, twoFactorVerifiedAt: verifiedAt.toISOString() },
+      overrideAccess: true,
+    })
+    const req = { headers: new Headers({ cookie: twoFactorProofCookie(c.id, verifiedAt).split(';')[0] as string }) }
+    await expect(
+      payload.login({ collection: 'support-clients', data: { email: 'late@example.com', password: PW }, req }),
     ).rejects.toThrow(/2FA_REQUIRED/)
   }, 60_000)
 

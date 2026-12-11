@@ -4,30 +4,6 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Changed
-
-- **Breaking: higher version floors.** The ranges below no longer accept a release of these packages
-  that had a security fix published by 10 December 2026. Their own dependencies are not covered.
-
-  | | Before | Now |
-  |---|---|---|
-  | Node.js | `>=20.9.0` | `^22.24.0 \|\| ^24.24.0 \|\| >=26.15.0` |
-  | `payload`, `@payloadcms/next`, `@payloadcms/richtext-lexical` | `^3.79.1` | `^3.94.2` |
-  | `next` | `^15.2.9 \|\| ^16.0.0` | `^16.4.5` |
-  | `react`, `react-dom` | `^19.0.0` | `~19.0.9 \|\| ~19.1.10 \|\| ~19.2.9 \|\| ^19.3.1` |
-  | `sanitize-html` (runtime dependency) | `^2.17.7` | `^2.18.2` |
-
-  **Next.js 15 is no longer accepted.** Coming from Payload below 3.90.0, a relational database needs
-  a migration: see [Upgrading](README.md#upgrading).
-
-### Development
-
-- The repository builds and tests against Payload 3.95.0, and CI adds a job on the lowest declared
-  versions.
-- Publishing runs only from a `v*` tag whose commit is on `main`; it can no longer be started by hand.
-
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three

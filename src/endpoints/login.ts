@@ -55,6 +55,8 @@ export function createLoginEndpoint(slugs: CollectionSlugs, store?: RateLimitSto
         const result = await payload.login({
           collection: slugs.supportClients as any,
           data: { email, password },
+          // The 2FA hook reads the proof cookie from these.
+          req: { headers: req.headers },
         })
 
         // Log successful login (fire-and-forget)

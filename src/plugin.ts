@@ -36,6 +36,7 @@ import {
 import { PayloadRateLimitStore } from './utils/rateLimiter'
 import { DEFAULT_RETENTION, PURGE_LOGS_TASK_SLUG, runScheduledPurge } from './utils/retention'
 import { SUPPORT_STAFF_SLUG_CONFIG_KEY } from './utils/readSettings'
+import { guardStaffAccess } from './utils/staffAccountAccess'
 
 function viewConfig(component: string, path: string): AdminViewConfig {
   return { Component: component, path: path as `/${string}` }
@@ -81,7 +82,11 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     : config?.rateLimitStore
 
   return (incomingConfig: Config): Config => {
-    const existingCollections = incomingConfig.collections || []
+    const existingCollections = (incomingConfig.collections || []).map((collection) =>
+      collection.slug === slugs.users
+        ? { ...collection, access: guardStaffAccess(collection.access, slugs) }
+        : collection,
+    )
 
     // ─── Collections ─────────────────────────────────────
 
@@ -230,6 +235,16 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     return {
       ...incomingConfig,
       jobs,
+      // Plugins listed after this one can add the staff collection or replace its rules:
+      // apply them again on the final config.
+      onInit: async (payload) => {
+        const staff = payload.collections[slugs.users]
+        if (staff) {
+          // Payload's sanitized access type is the same set of functions.
+          Object.assign(staff.config.access, guardStaffAccess(staff.config.access, slugs))
+        }
+        await incomingConfig.onInit?.(payload)
+      },
       // Publish the resolved staff collection so the server-side readers share
       // ONE source of truth with the writers. `requireAdmin` compares against
       // `slugs.users`; the `payload-preferences` reads used to scope themselves

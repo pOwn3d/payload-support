@@ -83,3 +83,45 @@ export function verifyTwoFactorChallenge(
   const b = Buffer.from(received.toLowerCase(), 'hex')
   return a.length === b.length && timingSafeEqual(a, b)
 }
+
+/** How long a verified code stays usable by the login that follows it. */
+export const TWO_FACTOR_WINDOW_MS = 5 * 60 * 1000
+
+/**
+ * Ties a verification to the browser that typed the code: `verify` hands out this HttpOnly
+ * cookie, and the login paths require it. Stateless, signed over the account and the exact
+ * `twoFactorVerifiedAt` instant, so consuming that marker also voids the cookie.
+ */
+const PROOF_COOKIE = 'support-2fa'
+
+function signProof(clientId: number | string, verifiedAt: number): string {
+  return createHmac('sha256', challengeSecret())
+    .update(`2fa-proof:${clientId}:${verifiedAt}`)
+    .digest('hex')
+}
+
+export function twoFactorProofCookie(clientId: number | string, verifiedAt: Date): string {
+  const secure = process.env.NODE_ENV === 'production' ? 'Secure; ' : ''
+  return `${PROOF_COOKIE}=${signProof(clientId, verifiedAt.getTime())}; HttpOnly; ${secure}SameSite=Lax; Path=/; Max-Age=${TWO_FACTOR_WINDOW_MS / 1000}`
+}
+
+/** True when the marker is fresh AND the request carries the proof issued with it. */
+export function hasTwoFactorProof(
+  headers: Headers | undefined,
+  clientId: number | string,
+  verifiedAt: string | Date | null | undefined,
+): boolean {
+  const instant = verifiedAt ? new Date(verifiedAt).getTime() : 0
+  if (!(instant > Date.now() - TWO_FACTOR_WINDOW_MS)) return false
+
+  const received = (headers?.get('cookie') ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${PROOF_COOKIE}=`))
+    .map((part) => part.slice(PROOF_COOKIE.length + 1))
+  const expected = Buffer.from(signProof(clientId, instant))
+  return received.some((value) => {
+    const candidate = Buffer.from(value)
+    return candidate.length === expected.length && timingSafeEqual(candidate, expected)
+  })
+}
