@@ -1091,7 +1091,7 @@ its own and cannot: `payload migrate` only ever reads your application's migrati
 
 ## Upgrading
 
-### 7.0 → next release: billing date of fixed amounts
+### 7.0 → 7.1: billing date of fixed amounts
 
 The tickets collection gets one optional date field, `fixedAmountBilledAt`. On a relational database
 (SQLite or Postgres), back it up, then generate and run the migration, in the same deploy:
