@@ -350,7 +350,7 @@ Two flags are projections, deliberately not stored twice: `features.autoClose` m
 | `NEXT_PUBLIC_SERVER_URL` | yes | Public URL used to build every email and portal link. |
 | `CRON_SECRET` | for the cron endpoints | Expected value of the `x-cron-secret` header. |
 | `ANTHROPIC_API_KEY` | with the `anthropic` provider | Anthropic API key. |
-| `OLLAMA_API_URL` | with the `ollama` provider | Base URL of your own AI gateway, used as the SDK `baseURL`. **Mandatory** — there is no default host, and the AI paths throw `500 "provider 'ollama' requires OLLAMA_API_URL"` rather than sending ticket content anywhere you did not choose. |
+| `OLLAMA_API_URL` | with the `ollama` provider | Base URL of your own AI gateway, used as the SDK `baseURL` — without a trailing `/v1`, which the SDK adds itself. **Mandatory** — there is no default host, and the AI paths throw `500 "provider 'ollama' requires OLLAMA_API_URL"` rather than sending ticket content anywhere you did not choose. |
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | for portal OAuth | Google sign-in on the portal. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | for Web Push | Generate with `npx web-push generate-vapid-keys`. |
 | `VAPID_SUBJECT` | optional | Push contact (`mailto:` or URL). Defaults to `mailto:support@example.com`. |
