@@ -16,7 +16,7 @@ const HostFiles: CollectionConfig = {
 
 describe('a host that brings its own attachment collection', () => {
   it('keeps its collection, and ownership is read from its `client` field', async () => {
-    const payload = await buildTestPayload({ collectionSlugs: { media: 'host-files' } }, [Users, Media, HostFiles])
+    const payload = await buildTestPayload({ collectionSlugs: { media: 'host-files' } }, { collections: [Users, Media, HostFiles] })
     expect(Object.keys(payload.collections)).not.toContain('ticket-attachments')
     await expect(copyLegacyAttachments(payload, { apply: true })).rejects.toThrow('nothing to copy')
 

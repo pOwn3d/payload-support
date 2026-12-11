@@ -41,6 +41,7 @@ import { guardStaffAccess } from './utils/staffAccountAccess'
 import { SUPPORT_SLUGS_CONFIG_KEY, usesSupportAttachments } from './utils/attachments'
 import { SUPPORT_AI_CONFIG_KEY } from './utils/aiProvider'
 import { withoutChannelRecipients } from './utils/channelRecipients'
+import { ensureTicketCounter } from './utils/ticketCounter'
 
 function viewConfig(component: string, path: string): AdminViewConfig {
   return { Component: component, path: path as `/${string}` }
@@ -253,6 +254,14 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
           Object.assign(staff.config.access, guardStaffAccess(staff.config.access, slugs))
         }
         await incomingConfig.onInit?.(payload)
+        if (!payload.collections[slugs.counters as never]) return
+        // Seeded here, outside any transaction, so simultaneous first tickets
+        // do not all try to create the counter.
+        try {
+          await ensureTicketCounter(payload, slugs)
+        } catch (err) {
+          payload.logger.warn(`[support] Could not seed the ticket counter: ${err instanceof Error ? err.message : String(err)}`)
+        }
       },
       email: withoutChannelRecipients(incomingConfig.email),
       // Publish the resolved staff collection so the server-side readers share

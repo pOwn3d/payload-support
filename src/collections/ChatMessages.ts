@@ -2,6 +2,7 @@ import { APIError } from 'payload'
 import type { CollectionBeforeChangeHook, CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { dbFind } from '../utils/db'
+import { serverReq } from '../utils/transaction'
 import { agentChatWhere } from '../utils/teamAccess'
 
 /**
@@ -45,6 +46,7 @@ function createRestrictClientChatWrite(slugs: CollectionSlugs): CollectionBefore
       limit: 1,
       depth: 0,
       overrideAccess: true,
+      req: serverReq(req),
     })
     const owner = existing.docs[0]?.client
     const ownerId = owner && typeof owner === 'object' ? (owner as { id?: unknown }).id : owner

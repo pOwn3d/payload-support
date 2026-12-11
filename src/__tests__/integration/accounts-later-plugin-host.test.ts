@@ -5,7 +5,7 @@ import { describeAccountPermissions } from './accountScenario'
 const anyAccount = ({ req: { user } }: { req: { user?: unknown } }) => Boolean(user)
 
 describeAccountPermissions('host whose later plugin rewrites the rules', () =>
-  buildTestPayload({}, undefined, [
+  buildTestPayload({}, { laterPlugins: [
     (config) => ({
       ...config,
       collections: (config.collections ?? []).map((collection) =>
@@ -14,5 +14,5 @@ describeAccountPermissions('host whose later plugin rewrites the rules', () =>
           : collection,
       ),
     }),
-  ]),
+  ] }),
 )

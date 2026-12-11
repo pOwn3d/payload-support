@@ -1,7 +1,8 @@
-import type { CollectionAfterChangeHook } from 'payload'
+import type { CollectionAfterChangeHook, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { emailWrapper, emailButton, emailParagraph, escapeHtml } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
+import { onceCommitted, serverReq } from '../utils/transaction'
 
 /**
  * Status labels in French — maps status value to display label
@@ -34,6 +35,7 @@ async function resolveClient(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   payload: { findByID: (args: any) => Promise<any> },
   clientSlug: string,
+  req: PayloadRequest,
 ): Promise<{ email: string; firstName: string; notifyOnStatusChange: boolean } | null> {
   const client = doc.client as Record<string, unknown> | number | null | undefined
 
@@ -58,6 +60,7 @@ async function resolveClient(
       id: clientId,
       depth: 0,
       overrideAccess: true,
+      req: serverReq(req),
     })
     if (!clientData?.email) return null
     return {
@@ -80,21 +83,21 @@ async function resolveClient(
 export function createTicketStatusEmail(slugs: CollectionSlugs): CollectionAfterChangeHook {
   return async ({ doc, previousDoc, operation, req }) => {
     const { payload } = req
-    const settings = await readSupportSettings(payload)
+    const settings = await readSupportSettings(payload, undefined, serverReq(req))
     const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
     const supportEmail = settings.email.replyToAddress || process.env.SUPPORT_EMAIL || ''
 
     // --- Ticket creation: send confirmation email ---
     if (operation === 'create') {
       try {
-        const client = await resolveClient(doc, payload, slugs.supportClients)
+        const client = await resolveClient(doc, payload, slugs.supportClients, req)
         if (!client?.email) return doc
 
         const ticketNumber = doc.ticketNumber || 'TK-????'
         const subject = doc.subject || 'Support'
         const ticketUrl = `${baseUrl}/support/tickets/${doc.id}`
 
-        await payload.sendEmail({
+        await onceCommitted(req, () => payload.sendEmail({
           to: client.email,
           ...(supportEmail ? { replyTo: supportEmail } : {}),
           subject: `[${ticketNumber}] Demande enregistree — ${subject}`,
@@ -121,7 +124,7 @@ export function createTicketStatusEmail(slugs: CollectionSlugs): CollectionAfter
             kind: 'system',
             preheader: `Votre demande ${ticketNumber} est bien enregistree. Nous revenons vers vous rapidement.`,
           }),
-        })
+        }))
 
         payload.logger.info(`[tickets] Creation notification sent to ${client.email} for ${ticketNumber}`)
       } catch (error) {
@@ -138,7 +141,7 @@ export function createTicketStatusEmail(slugs: CollectionSlugs): CollectionAfter
       if (SILENT_STATUSES.has(doc.status)) return doc
 
       try {
-        const client = await resolveClient(doc, payload, slugs.supportClients)
+        const client = await resolveClient(doc, payload, slugs.supportClients, req)
         if (!client?.email) return doc
 
         // Respect client notification preferences
@@ -150,7 +153,7 @@ export function createTicketStatusEmail(slugs: CollectionSlugs): CollectionAfter
         const previousStatusLabel = STATUS_LABELS[previousDoc?.status] || previousDoc?.status || 'N/A'
         const ticketUrl = `${baseUrl}/support/tickets/${doc.id}`
 
-        await payload.sendEmail({
+        await onceCommitted(req, () => payload.sendEmail({
           to: client.email,
           ...(supportEmail ? { replyTo: supportEmail } : {}),
           subject: `[${ticketNumber}] Statut mis a jour : ${statusLabel}`,
@@ -180,7 +183,7 @@ export function createTicketStatusEmail(slugs: CollectionSlugs): CollectionAfter
             kind: 'system',
             preheader: `Ticket ${ticketNumber} — nouveau statut : ${statusLabel}`,
           }),
-        })
+        }))
 
         payload.logger.info(`[tickets] Status change notification sent to ${client.email} for ${ticketNumber} (${previousDoc?.status} -> ${doc.status})`)
       } catch (error) {

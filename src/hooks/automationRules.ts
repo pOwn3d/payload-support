@@ -1,6 +1,7 @@
-import type { CollectionAfterChangeHook } from 'payload'
+import type { CollectionAfterChangeHook, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
-import { dbFind } from '../utils/db'
+import { dbCount, dbFind } from '../utils/db'
+import { serverReq } from '../utils/transaction'
 
 interface Condition { field?: string; operator?: string; value?: string }
 interface Action { type?: string; value?: string }
@@ -20,6 +21,38 @@ function evaluateConditions(doc: Record<string, unknown>, rule: Rule): boolean {
     }
   })
   return rule.matchType === 'any' ? results.some(Boolean) : results.every(Boolean)
+}
+
+const OPTION_FIELDS: Record<string, string> = {
+  set_status: 'status',
+  set_priority: 'priority',
+  set_category: 'category',
+  add_tag: 'tags',
+}
+
+/** Largest value of an integer id column. */
+const MAX_ID = 2_147_483_647
+
+/**
+ * Whether the action value can be written. Rules hold free text, and a rejected
+ * write would roll back the whole ticket operation on a transactional database.
+ */
+async function isWritable(req: PayloadRequest, slugs: CollectionSlugs, action: Action): Promise<boolean> {
+  const value = String(action.value)
+  if (action.type === 'assign') {
+    // Strict form: databases coerce "1 " or "1.0" on read, then refuse the write.
+    if (!/^[1-9]\d*$/.test(value) || Number(value) > MAX_ID) return false
+    const found = await dbCount(req.payload, slugs.users, {
+      where: { id: { equals: Number(value) } },
+      overrideAccess: true,
+      req: serverReq(req),
+    })
+    return found.totalDocs > 0
+  }
+  const name = OPTION_FIELDS[action.type as string]
+  const field = req.payload.collections[slugs.tickets as never]?.config.flattenedFields.find((f) => f.name === name)
+  if (field?.type !== 'select') return false
+  return field.options.some((o) => (typeof o === 'string' ? o : o.value) === value)
 }
 
 /**
@@ -46,6 +79,7 @@ export function createApplyAutomationRules(slugs: CollectionSlugs): CollectionAf
         limit: 200,
         depth: 0,
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       const changes: Record<string, unknown> = {}
@@ -56,11 +90,15 @@ export function createApplyAutomationRules(slugs: CollectionSlugs): CollectionAf
         if (!evaluateConditions(doc as Record<string, unknown>, rule)) continue
         for (const a of Array.isArray(rule.actions) ? rule.actions : []) {
           if (!a.value) continue
+          if (!(await isWritable(req, slugs, a))) {
+            req.payload.logger.warn(`[support] Automation rule action ${a.type} ignored: invalid value "${a.value}"`)
+            continue
+          }
           switch (a.type) {
             case 'set_status': changes.status = a.value; break
             case 'set_priority': changes.priority = a.value; break
             case 'set_category': changes.category = a.value; break
-            case 'assign': changes.assignedTo = a.value; break
+            case 'assign': changes.assignedTo = Number(a.value); break
             case 'add_tag': if (!tags.includes(a.value)) { tags.push(a.value); tagsTouched = true } break
           }
         }
@@ -73,7 +111,7 @@ export function createApplyAutomationRules(slugs: CollectionSlugs): CollectionAf
           id: doc.id,
           data: changes,
           overrideAccess: true,
-          context: { skipAutomation: true },
+          req: serverReq(req, { skipAutomation: true }),
         })
       }
     } catch (err) {

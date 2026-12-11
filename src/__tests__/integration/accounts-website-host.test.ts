@@ -5,7 +5,7 @@ import { describeAccountPermissions } from './accountScenario'
 const authenticated = ({ req: { user } }: { req: { user?: unknown } }) => Boolean(user)
 
 describeAccountPermissions('host with signed-in-only rules', () =>
-  buildTestPayload({}, [
+  buildTestPayload({}, { collections: [
     {
       slug: 'users',
       auth: true,
@@ -13,5 +13,5 @@ describeAccountPermissions('host with signed-in-only rules', () =>
       fields: [{ name: 'name', type: 'text' }],
     },
     Media,
-  ]),
+  ] }),
 )

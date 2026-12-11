@@ -1,9 +1,10 @@
-import type { CollectionAfterChangeHook, Payload } from 'payload'
+import type { CollectionAfterChangeHook, Payload, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { createAdminNotification } from '../utils/adminNotification'
 import { emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFindByID, dbFind, dbUpdate } from '../utils/db'
+import { onceCommitted, serverReq } from '../utils/transaction'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyDoc = any
@@ -133,6 +134,7 @@ async function resolveSlaPolicy(
   payload: Payload,
   ticket: AnyDoc,
   slugs: CollectionSlugs,
+  req: PayloadRequest,
 ): Promise<AnyDoc | null> {
   // If ticket has an explicit SLA policy assigned
   const policyRef = field(ticket, 'slaPolicy')
@@ -150,6 +152,7 @@ async function resolveSlaPolicy(
           id: policyId as number,
           depth: 0,
           overrideAccess: true,
+          req: serverReq(req),
         })
       } catch {
         // Policy not found, fall through
@@ -166,7 +169,7 @@ async function resolveSlaPolicy(
     try {
       const teamPolicies = await dbFind(payload, slugs.slaPolicies, {
         where: { and: [{ team: { equals: teamId } }, { priority: { equals: priority } }] },
-        limit: 1, depth: 0, overrideAccess: true,
+        limit: 1, depth: 0, overrideAccess: true, req: serverReq(req),
       })
       if (teamPolicies.docs.length > 0) return teamPolicies.docs[0]
     } catch { /* fall through to default */ }
@@ -184,6 +187,7 @@ async function resolveSlaPolicy(
       limit: 1,
       depth: 0,
       overrideAccess: true,
+      req: serverReq(req),
     })
     if (defaults.docs.length > 0) {
       return defaults.docs[0]
@@ -204,18 +208,19 @@ async function handleSlaBreach(
   type: 'first_response' | 'resolution',
   slugs: CollectionSlugs,
   notificationSlug: string,
+  req: PayloadRequest,
 ): Promise<void> {
   const ticketNumber = (ticket.ticketNumber as string) || 'TK-????'
   const subject = (ticket.subject as string) || 'Support'
   const typeLabel = type === 'first_response' ? 'premiere reponse' : 'resolution'
 
   // Create admin notification
-  await createAdminNotification(payload, {
+  await onceCommitted(req, () => createAdminNotification(payload, {
     title: `SLA depasse : ${ticketNumber}`,
     message: `Le delai de ${typeLabel} a ete depasse pour le ticket ${ticketNumber} — ${subject}`,
     type: 'sla_alert',
     link: `/admin/collections/${slugs.tickets}/${ticket.id}`,
-  }, notificationSlug)
+  }, notificationSlug))
 
   // Check if the SLA policy has escalation configured
   const policyRef = field(ticket, 'slaPolicy')
@@ -235,6 +240,7 @@ async function handleSlaBreach(
         id: policyId as number,
         depth: 0,
         overrideAccess: true,
+        req: serverReq(req),
       })
     }
   } catch {
@@ -256,16 +262,17 @@ async function handleSlaBreach(
           id: escalateToId as number,
           depth: 0,
           overrideAccess: true,
+          req: serverReq(req),
         })
 
     if (!escalateUser?.email) return
 
     const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
     const adminUrl = `${baseUrl}/admin/collections/${slugs.tickets}/${ticket.id}`
-    const settings = await readSupportSettings(payload)
+    const settings = await readSupportSettings(payload, undefined, serverReq(req))
     const supportEmail = settings.email.replyToAddress || settings.sla.escalationEmail || process.env.SUPPORT_EMAIL || ''
 
-    await payload.sendEmail({
+    await onceCommitted(req, () => payload.sendEmail({
       to: escalateUser.email as string,
       ...(supportEmail ? { replyTo: supportEmail } : {}),
       subject: `SLA depasse : [${ticketNumber}] ${subject}`,
@@ -274,7 +281,7 @@ async function handleSlaBreach(
         emailParagraph(`Ce ticket necessite une attention immediate.`),
         emailButton('Ouvrir le ticket', adminUrl, 'dark'),
       ].join('')),
-    })
+    }))
 
     console.log(`[sla] Escalation email sent to ${escalateUser.email} for ${ticketNumber} (${type})`)
   } catch (err) {
@@ -300,7 +307,7 @@ export function createAssignSlaDeadlines(slugs: CollectionSlugs, notificationSlu
     if (!isCreate && !policyChanged) return doc
 
     try {
-      const policy = await resolveSlaPolicy(payload, doc, slugs)
+      const policy = await resolveSlaPolicy(payload, doc, slugs, req)
       if (!policy) return doc
 
       const createdAt = new Date(doc.createdAt as string)
@@ -327,6 +334,7 @@ export function createAssignSlaDeadlines(slugs: CollectionSlugs, notificationSlu
         id: doc.id,
         data: updateData,
         overrideAccess: true,
+        req: serverReq(req),
       })
     } catch (err) {
       console.error('[sla] Failed to assign SLA deadlines:', err)
@@ -373,10 +381,11 @@ export function createCheckSlaOnResolve(slugs: CollectionSlugs, notificationSlug
         id: doc.id,
         data: { slaResolutionBreached: breached },
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       if (breached) {
-        await handleSlaBreach(payload, doc, 'resolution', slugs, notificationSlug)
+        await handleSlaBreach(payload, doc, 'resolution', slugs, notificationSlug, req)
       }
     } catch (err) {
       console.error('[sla] Failed to check SLA on resolve:', err)
@@ -408,6 +417,7 @@ export function createPauseSlaOnHold(slugs: CollectionSlugs): CollectionAfterCha
           id: doc.id,
           data: { slaPausedAt: new Date().toISOString() },
           overrideAccess: true,
+          req: serverReq(req),
         })
       } else if (wasWaiting && !isWaiting && doc.slaPausedAt) {
         // Leaving hold — extend the deadline by however long we were paused.
@@ -416,7 +426,7 @@ export function createPauseSlaOnHold(slugs: CollectionSlugs): CollectionAfterCha
         if (pausedMs > 0) {
           data.slaResolutionDue = new Date(new Date(doc.slaResolutionDue as string).getTime() + pausedMs).toISOString()
         }
-        await req.payload.update({ collection: slugs.tickets, id: doc.id, data, overrideAccess: true })
+        await req.payload.update({ collection: slugs.tickets, id: doc.id, data, overrideAccess: true, req: serverReq(req) })
       }
     } catch (err) {
       console.error('[sla] Failed to pause/resume SLA on hold:', err)
@@ -442,6 +452,7 @@ export function createCheckSlaOnReply(slugs: CollectionSlugs, notificationSlug =
         id: ticketId as number,
         depth: 1,
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       if (!ticket) return doc
@@ -458,11 +469,12 @@ export function createCheckSlaOnReply(slugs: CollectionSlugs, notificationSlug =
         id: ticketId as number,
         data: { slaFirstResponseBreached: breached },
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       // Notify on breach if escalation is configured
       if (breached) {
-        await handleSlaBreach(payload, ticket, 'first_response', slugs, notificationSlug)
+        await handleSlaBreach(payload, ticket, 'first_response', slugs, notificationSlug, req)
       }
     } catch (err) {
       console.error('[sla] Failed to check SLA on reply:', err)
