@@ -119,6 +119,8 @@ portal copy for attachments.
   while another write reaches that ticket.
 - Merging tickets with time tracking off adds up both time totals instead of resetting the
   target's. A collaborator whose inviting account was removed no longer blocks a merge.
+- Merging tickets no longer fails after time tracking, chat, pending emails or MCP were turned off
+  with rows left in the database: they move to the kept ticket too.
 - Where the database has transactions on, a deletion or a merge that fails changes nothing. SQLite
   needs `transactionOptions` for that: see *Deleting and merging* in the README.
 
@@ -130,6 +132,8 @@ portal copy for attachments.
 
 ### Known issues
 
+- Merging clients still fails after chat was turned off, if the source client has chat messages left
+  in the database. Turn chat back on for the merge.
 - Deleting several time entries of one tagged ticket at once, from their list, duplicates its tags,
   as in earlier versions; the ticket then refuses further edits. On a transactional database with an
   automation rule on ticket updates, that deletion is refused and nothing is removed. Delete such

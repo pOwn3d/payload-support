@@ -4,7 +4,7 @@ import { requireAdmin, handleAuthError } from '../utils/auth'
 import { dbCount, dbFindByID, dbUpdate, dbDelete } from '../utils/db'
 import { agentCanSeeTicket } from '../utils/teamAccess'
 import { FIXED_SLUGS } from '../utils/slugs'
-import { findAll, isRegistered, relink } from '../utils/relink'
+import { findAll, isRegistered, relink, relinkDisabled } from '../utils/relink'
 import { inTransaction } from '../utils/atomic'
 import { usesSupportAttachments } from '../utils/attachments'
 
@@ -85,8 +85,13 @@ export function createMergeTicketsEndpoint(slugs: CollectionSlugs): Endpoint {
         const sourceNumber = (source as any).ticketNumber || `#${source.id}`
 
         const moved = await inTransaction(req, async (check) => {
-          const move = (slug: string, field = 'ticket', options?: { direct?: boolean }) =>
-            relink(req, check, slug, field, source.id, target.id, options)
+          const move = async (slug: string, field = 'ticket', options?: { direct?: boolean }) => {
+            if (isRegistered(req, slug)) return relink(req, check, slug, field, source.id, target.id, options)
+            // Its feature was turned off: the rows may still be in the database.
+            const left = await relinkDisabled(req, slug, field, source.id, target.id)
+            check()
+            return left
+          }
 
           // Through the collection: its rollup takes each entry off the source
           // total and adds it to the target's, so both stay right at every step.
