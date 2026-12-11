@@ -566,6 +566,8 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
   notificationSlug?: string
   ticketNumber?: { prefix?: string; padding?: number }
   capabilities?: SupportCapabilities
+  /** `false` when the policy collection is not registered. */
+  sla?: boolean
 }): CollectionConfig {
   const notificationSlug = options?.notificationSlug || 'admin-notifications'
 
@@ -898,7 +900,9 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       },
       // Sidebar
       { name: 'ticketNumber', type: 'text', unique: true, label: 'N° Ticket', admin: { position: 'sidebar' } },
-      { name: 'slaPolicy', type: 'relationship', relationTo: slugs.slaPolicies, label: 'Politique SLA', admin: { position: 'sidebar' } },
+      ...(options?.sla !== false
+        ? [{ name: 'slaPolicy', type: 'relationship' as const, relationTo: slugs.slaPolicies, label: 'Politique SLA', admin: { position: 'sidebar' as const } }]
+        : []),
       {
         name: 'category', type: 'select', index: true, label: 'Categorie',
         options: [

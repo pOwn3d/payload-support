@@ -136,6 +136,9 @@ async function resolveSlaPolicy(
   slugs: CollectionSlugs,
   req: PayloadRequest,
 ): Promise<AnyDoc | null> {
+  // `features.sla: false` registers no policy collection: there is nothing to look up.
+  if (!payload.collections[slugs.slaPolicies as never]) return null
+
   // If ticket has an explicit SLA policy assigned
   const policyRef = field(ticket, 'slaPolicy')
   if (policyRef) {

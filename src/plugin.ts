@@ -103,6 +103,7 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
       notificationSlug: config?.notificationSlug,
       ticketNumber: config?.ticketNumber,
       capabilities: config?.capabilities,
+      sla: features.sla !== false,
     }
     const messageOptions = {
       notificationSlug: config?.notificationSlug,

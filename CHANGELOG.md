@@ -84,6 +84,8 @@ portal copy for attachments.
 - Files added to a reply in the ticket view are attachments of the message, not links in its text.
 - AI features work in the published build, and the chosen provider and model are the ones used.
 - "Continue with Google" completes the sign-in.
+- `features: { sla: false }` no longer stops the application from starting. Tickets then have no
+  `slaPolicy` field.
 - Chat, statistics, billing and SLA check responses are no longer cached.
 - Ticket tags are saved, long threads are shown in full, and opening a ticket clears its unread
   badge without modifying it.
