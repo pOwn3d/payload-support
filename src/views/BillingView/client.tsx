@@ -9,6 +9,7 @@ interface BillingEntry {
   duration: number
   description: string
   date: string
+  hourly: boolean
 }
 
 interface BillingTicket {
@@ -18,7 +19,11 @@ interface BillingTicket {
   status: string
   entries: BillingEntry[]
   totalMinutes: number
+  /** Minutes charged at the hourly rate. */
+  hourlyMinutes: number
+  /** Fixed amount counted in this period. */
   billedAmount: number | null
+  isFlat: boolean
   hasNoTimeEntries: boolean
   aiSummary: string | null
   aiSummaryGeneratedAt: string | null
@@ -58,16 +63,33 @@ function formatAmount(minutes: number, rate: number): string {
   return (hours * rate).toFixed(2)
 }
 
+/** Amount of one ticket: its fixed amount plus its hourly time at the rate, to the cent. */
+function ticketAmount(ticket: BillingTicket, rate: number): number {
+  const hourly = Math.round((ticket.hourlyMinutes * rate * 100) / 60) / 100
+  return Math.round(((ticket.billedAmount ?? 0) + hourly) * 100) / 100
+}
+
+/** Some of the ticket's time is paid for by an amount counted in another period. */
+function countedElsewhere(ticket: BillingTicket): boolean {
+  return ticket.billedAmount === null && (ticket.isFlat || ticket.hourlyMinutes < ticket.totalMinutes)
+}
+
+/** Totals add the tickets one by one, so hourly and flat tickets both count. */
+function sumAmounts(tickets: BillingTicket[], rate: number): number {
+  return Math.round(tickets.reduce((sum, t) => sum + ticketAmount(t, rate), 0) * 100) / 100
+}
+
+/** The local calendar day: `toISOString()` would give the previous one east of UTC. */
+function toDay(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 function getMonthRange(offset: number): { from: string; to: string } {
   const now = new Date()
   const year = now.getFullYear()
   const month = now.getMonth() + offset
-  const start = new Date(year, month, 1)
-  const end = new Date(year, month + 1, 0)
-  return {
-    from: start.toISOString().split('T')[0],
-    to: end.toISOString().split('T')[0],
-  }
+  return { from: toDay(new Date(year, month, 1)), to: toDay(new Date(year, month + 1, 0)) }
 }
 
 function getQuarterRange(offset: number): { from: string; to: string } {
@@ -76,12 +98,7 @@ function getQuarterRange(offset: number): { from: string; to: string } {
   const quarter = currentQuarter + offset
   const year = now.getFullYear()
   const startMonth = quarter * 3
-  const start = new Date(year, startMonth, 1)
-  const end = new Date(year, startMonth + 3, 0)
-  return {
-    from: start.toISOString().split('T')[0],
-    to: end.toISOString().split('T')[0],
-  }
+  return { from: toDay(new Date(year, startMonth, 1)), to: toDay(new Date(year, startMonth + 3, 0)) }
 }
 
 export const BillingClient: React.FC = () => {
@@ -135,7 +152,7 @@ export const BillingClient: React.FC = () => {
     if (!data) return []
     if (!hideEmpty) return data.groups
     return data.groups
-      .map((g) => ({ ...g, tickets: g.tickets.filter((t) => !t.hasNoTimeEntries) }))
+      .map((g) => ({ ...g, tickets: g.tickets.filter((t) => !t.hasNoTimeEntries || t.billedAmount) }))
       .filter((g) => g.tickets.length > 0)
   }, [data, hideEmpty])
 
@@ -167,7 +184,7 @@ export const BillingClient: React.FC = () => {
   const fetchBilling = useCallback(async () => {
     setLoading(true)
     try {
-      const params = new URLSearchParams({ from, to })
+      const params = new URLSearchParams({ from, to, tz: Intl.DateTimeFormat().resolvedOptions().timeZone })
       if (projectId) params.set('projectId', projectId)
       const res = await fetch(`/api/support/billing?${params}`)
       if (res.ok) {
@@ -240,9 +257,15 @@ export const BillingClient: React.FC = () => {
         for (const entry of ticket.entries) {
           lines.push(`    ${entry.date} | ${formatDuration(entry.duration)} | ${entry.description || '-'}`)
         }
-        if (ticket.entries.length > 0) {
-          const ticketAmount = ticket.billedAmount || Number(formatAmount(ticket.totalMinutes, rate))
-          lines.push(`    ${t('billing.recap.subtotal')} : ${formatDuration(ticket.totalMinutes)} = ${ticketAmount.toFixed(2)}${t('billing.recap.eur')}${ticket.billedAmount ? t('billing.recap.forfait') : ''}`)
+        if (ticket.entries.length > 0 || ticket.billedAmount) {
+          let flag = ''
+          if (countedElsewhere(ticket)) flag = t('billing.recap.flatElsewhere')
+          else if (ticket.billedAmount !== null) {
+            flag = ticket.hourlyMinutes > 0
+              ? t('billing.recap.recordedPlusHours', { amount: ticket.billedAmount.toFixed(2) })
+              : t('billing.recap.forfait')
+          }
+          lines.push(`    ${t('billing.recap.subtotal')} : ${formatDuration(ticket.totalMinutes)} = ${ticketAmount(ticket, rate).toFixed(2)}${t('billing.recap.eur')}${flag}`)
         }
         if (ticket.aiSummary) {
           lines.push(`    ${t('billing.recap.actionDetails')} :`)
@@ -251,15 +274,12 @@ export const BillingClient: React.FC = () => {
           }
         }
       }
-      const groupAmount = group.totalBilledAmount > 0
-        ? group.totalBilledAmount
-        : Number(formatAmount(group.totalMinutes, rate))
-      lines.push(`  ${t('billing.recap.projectTotal')} : ${formatDuration(group.totalMinutes)} = ${groupAmount.toFixed(2)}${t('billing.recap.eur')}`)
+      lines.push(`  ${t('billing.recap.projectTotal')} : ${formatDuration(group.totalMinutes)} = ${sumAmounts(group.tickets, rate).toFixed(2)}${t('billing.recap.eur')}`)
     }
 
     lines.push('')
     lines.push('='.repeat(50))
-    lines.push(`${t('billing.recap.grandTotal')} : ${formatDuration(data.grandTotalMinutes)} = ${formatAmount(data.grandTotalMinutes, rate)}${t('billing.recap.eur')}`)
+    lines.push(`${t('billing.recap.grandTotal')} : ${formatDuration(data.grandTotalMinutes)} = ${sumAmounts(data.groups.flatMap((g) => g.tickets), rate).toFixed(2)}${t('billing.recap.eur')}`)
 
     navigator.clipboard.writeText(lines.join('\n'))
     setCopied(true)
@@ -360,13 +380,9 @@ export const BillingClient: React.FC = () => {
                     </div>
                     <div className={styles.groupTotals}>
                       <div className={styles.groupDuration}>{formatDuration(group.totalMinutes)}</div>
-                      {group.totalBilledAmount > 0 ? (
-                        <>
-                          <div className={styles.groupAmountBilled}>{group.totalBilledAmount.toFixed(2)} EUR {t('billing.groupAmountBilled')}</div>
-                          <div className={styles.groupAmountStrike}>{formatAmount(group.totalMinutes, rate)} EUR (temps)</div>
-                        </>
-                      ) : (
-                        <div className={styles.groupAmount}>{formatAmount(group.totalMinutes, rate)} EUR</div>
+                      <div className={styles.groupAmount}>{sumAmounts(group.tickets, rate).toFixed(2)} EUR</div>
+                      {group.totalBilledAmount !== 0 && (
+                        <div className={styles.groupAmountBilled}>{group.totalBilledAmount.toFixed(2)} EUR {t('billing.groupAmountBilled')}</div>
                       )}
                     </div>
                   </div>
@@ -443,6 +459,10 @@ export const BillingClient: React.FC = () => {
                           </>
                         )
 
+                        const flatCell = ticket.billedAmount !== null
+                          ? `${ticket.billedAmount.toFixed(2)} EUR`
+                          : countedElsewhere(ticket) ? t('billing.flatElsewhere') : '-'
+
                         const rows: React.ReactNode[] = []
 
                         if (ticket.entries.length === 0) {
@@ -452,9 +472,11 @@ export const BillingClient: React.FC = () => {
                               className={`${isBilled ? styles.tableRowBilled : styles.tableRowNoTime}`}
                             >
                               {renderTicketHeaderCells()}
-                              <td className={`${styles.td} ${styles.secondary}`} colSpan={5}>
+                              <td className={`${styles.td} ${styles.secondary}`} colSpan={3}>
                                 <em>{t('billing.noTimeRow')}</em>
                               </td>
+                              <td className={`${styles.td} ${styles.bold}`}>{ticketAmount(ticket, rate).toFixed(2)} EUR</td>
+                              <td className={`${styles.td} ${ticket.billedAmount ? styles.billedAmount : styles.secondary}`}>{flatCell}</td>
                             </tr>,
                           )
                         } else {
@@ -471,14 +493,14 @@ export const BillingClient: React.FC = () => {
                                   {entry.description || '-'}
                                 </td>
                                 <td className={`${styles.td} ${styles.bold}`}>
-                                  {formatAmount(entry.duration, rate)} EUR
+                                  {entry.hourly ? `${formatAmount(entry.duration, rate)} EUR` : '-'}
                                 </td>
                                 {ei === 0 ? (
                                   <td
                                     className={`${styles.td} ${ticket.billedAmount ? styles.billedAmount : styles.secondary}`}
                                     rowSpan={ticket.entries.length}
                                   >
-                                    {ticket.billedAmount ? `${ticket.billedAmount.toFixed(2)} EUR` : '-'}
+                                    {flatCell}
                                   </td>
                                 ) : null}
                               </tr>,
@@ -559,10 +581,7 @@ export const BillingClient: React.FC = () => {
                   </div>
                   <div className={styles.totalAmount}>
                     {t('billing.totalLabel')} : {formatDuration(data.grandTotalMinutes)} ={' '}
-                    {data.grandTotalBilledAmount > 0
-                      ? `${data.grandTotalBilledAmount.toFixed(2)} EUR`
-                      : `${formatAmount(data.grandTotalMinutes, rate)} EUR`
-                    }
+                    {sumAmounts(data.groups.flatMap((g) => g.tickets), rate).toFixed(2)} EUR
                   </div>
                 </div>
                 <div className={styles.totalActions}>

@@ -63,6 +63,28 @@ async function recalculateTicketTime(
   else await payload.update({ ...write, overrideAccess: true })
 }
 
+/** Ticket rollups waiting their turn, per delete operation then per ticket. */
+const queuedRollups = new WeakMap<PayloadRequest, Map<string, Promise<void>>>()
+
+/**
+ * Entries selected in their list are deleted side by side, on one `req`. Ticket
+ * updates that overlap duplicate its `hasMany` rows, so they take turns.
+ */
+function recalculateInTurn(
+  slugs: CollectionSlugs,
+  ticketId: number | string,
+  req: PayloadRequest,
+): Promise<void> {
+  const queue = queuedRollups.get(req) ?? new Map<string, Promise<void>>()
+  queuedRollups.set(req, queue)
+  // A `req` of its own: a ticket hook deleting an entry with the one it was
+  // given would otherwise wait for the very update it runs in.
+  const run = () => recalculateTicketTime(req.payload, slugs, ticketId, isolateObjectProperty(req, ['context']))
+  const turn = (queue.get(String(ticketId)) ?? Promise.resolve()).then(run, run)
+  queue.set(String(ticketId), turn)
+  return turn
+}
+
 /** `req.context` key naming the ticket whose entries go because it is being deleted. */
 const DELETED_WITH_TICKET = 'supportDeletedWithTicket'
 
@@ -150,8 +172,8 @@ function createRecalculateTicketTime(slugs: CollectionSlugs): CollectionAfterCha
 
 /**
  * Deleting a time entry has to re-roll the ticket total too. Without this the
- * rollup only ever grows: `tickets.totalTimeMinutes` is what the invoice endpoint
- * and the CRM view bill on, so a removed entry stayed billed forever.
+ * rollup only ever grows: `tickets.totalTimeMinutes` is what staff views and
+ * exports show, so a removed entry stayed counted forever.
  */
 function createRecalculateTicketTimeOnDelete(slugs: CollectionSlugs): CollectionAfterDeleteHook {
   return async ({ doc, req }) => {
@@ -159,7 +181,7 @@ function createRecalculateTicketTimeOnDelete(slugs: CollectionSlugs): Collection
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
     if (req.context?.[DELETED_WITH_TICKET] === String(ticketId)) return
     try {
-      await recalculateTicketTime(req.payload, slugs, ticketId, req)
+      await recalculateInTurn(slugs, ticketId, req)
     } catch (err) {
       // The entry is already gone; never fail the delete on the rollup refresh.
       console.error('[support] Failed to recalculate ticket time after delete:', err)

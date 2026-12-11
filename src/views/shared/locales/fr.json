@@ -57,7 +57,8 @@
     "warningTickets": "{{count}} ticket actif sans temps saisi sur la periode.",
     "warningTicketsPlural": "{{count}} tickets actifs sans temps saisi sur la periode.",
     "hideEmpty": "Masquer ces tickets",
-    "groupAmountBilled": "facture",
+    "groupAmountBilled": "de montants fixes inclus",
+    "flatElsewhere": "montant compté sur une autre période",
     "tableCheckboxTitle": "Tout cocher/decocher",
     "markBilledTitle": "Marquer comme facture",
     "markUnbilledTitle": "Marquer comme non facture",
@@ -119,6 +120,8 @@
       "projectTotal": "Total projet",
       "grandTotal": "TOTAL GENERAL",
       "actionDetails": "Detail des actions",
+      "flatElsewhere": " (montant compté sur une autre période)",
+      "recordedPlusHours": " (dont {{amount}} EUR de montant saisi)",
       "forfait": " (forfait)",
       "eur": " EUR"
     }
@@ -566,6 +569,8 @@
       "flat": "Forfait",
       "flatAmount": "Montant forfait",
       "billedAmount": "Montant facturé",
+      "billingDate": "Facturé le",
+      "billingDateError": "La date n'a pas été enregistrée.",
       "payment": "Paiement",
       "unpaid": "Non payé",
       "partial": "Partiel",

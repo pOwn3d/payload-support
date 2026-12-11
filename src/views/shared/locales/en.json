@@ -57,7 +57,8 @@
     "warningTickets": "{{count}} active ticket with no time logged for this period.",
     "warningTicketsPlural": "{{count}} active tickets with no time logged for this period.",
     "hideEmpty": "Hide these tickets",
-    "groupAmountBilled": "billed",
+    "groupAmountBilled": "fixed amounts included",
+    "flatElsewhere": "amount counted in another period",
     "tableCheckboxTitle": "Check/uncheck all",
     "markBilledTitle": "Mark as billed",
     "markUnbilledTitle": "Mark as unbilled",
@@ -119,6 +120,8 @@
       "projectTotal": "Project total",
       "grandTotal": "GRAND TOTAL",
       "actionDetails": "Action details",
+      "flatElsewhere": " (amount counted in another period)",
+      "recordedPlusHours": " (including a recorded amount of {{amount}} EUR)",
       "forfait": " (flat rate)",
       "eur": " EUR"
     }
@@ -566,6 +569,8 @@
       "flat": "Flat rate",
       "flatAmount": "Flat amount",
       "billedAmount": "Billed amount",
+      "billingDate": "Billed on",
+      "billingDateError": "The date was not saved.",
       "payment": "Payment",
       "unpaid": "Unpaid",
       "partial": "Partial",

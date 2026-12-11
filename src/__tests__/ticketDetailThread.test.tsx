@@ -29,17 +29,20 @@ let root: Root
 let host: HTMLDivElement
 let writes: Array<{ url: string; method: string; body: Record<string, unknown> }>
 let refuseTags: 'status' | 'network' | null
+let refuseDate = false
 
 beforeEach(async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
   writes = []
   refuseTags = null
+  refuseDate = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
     if (init?.method && init.method !== 'GET') {
       const body = JSON.parse(init.body || '{}') as Record<string, unknown>
       writes.push({ url, method: init.method, body })
       if (body.tags && refuseTags === 'network') throw new TypeError('offline')
+      if ('fixedAmountBilledAt' in body && refuseDate) return { ok: false, status: 400, json: async () => ({}) }
       if (body.tags && refuseTags === 'status') return { ok: false, status: 400, json: async () => ({}) }
     }
     const query = new URL(url, 'http://localhost')
@@ -50,7 +53,7 @@ beforeEach(async () => {
       const page = Number(query.searchParams.get('page') || 1)
       body = { docs: messages.slice((page - 1) * limit, page * limit), hasNextPage: page * limit < messages.length }
     } else if (query.pathname === '/api/tickets/90') {
-      body = { id: 90, ticketNumber: 'TK-0090', subject: 'Thread', status: 'open', tags: ['seo'], createdAt: messages[0]!.createdAt }
+      body = { id: 90, ticketNumber: 'TK-0090', subject: 'Thread', status: 'open', tags: ['seo'], createdAt: messages[0]!.createdAt, billedAmount: 300, fixedAmountBilledAt: '2026-11-20T12:00:00.000Z' }
     }
     return { ok: true, status: 200, json: async () => body }
   }))
@@ -81,6 +84,26 @@ async function addTag(value: string) {
 }
 
 describe('admin ticket view', () => {
+  it('shows the billing date of a fixed amount and lets it be changed', async () => {
+    const label = [...host.querySelectorAll('label')].find((l) => l.textContent === 'detail.billing.billingDate')!
+    const field = host.querySelector<HTMLInputElement>(`[id="${label.htmlFor}"]`)!
+    expect(field.value).toBe('2026-11-20')
+    const leave = () => act(async () => { field.dispatchEvent(new Event('focusout', { bubbles: true })) })
+    const dateWrites = () => writes.filter((w) => 'fixedAmountBilledAt' in w.body).map((w) => w.body)
+
+    await leave()
+    expect(dateWrites()).toEqual([])
+    field.value = '2026-10-31'
+    await leave()
+    expect(dateWrites()).toEqual([{ fixedAmountBilledAt: '2026-10-31T12:00:00.000Z' }])
+    expect(host.textContent).not.toContain('detail.billing.billingDateError')
+
+    refuseDate = true
+    field.value = '2026-09-30'
+    await leave()
+    expect(host.textContent).toContain('detail.billing.billingDateError')
+  })
+
   it('shows the messages past the first page', () => {
     expect(host.textContent).toContain('message number 201.')
     expect(host.textContent).toContain('message number 1.')

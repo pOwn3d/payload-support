@@ -4,6 +4,49 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+**Billed amounts change.** Compare the periods you have not invoiced yet before relying on them.
+
+**Database migration required** on SQLite and Postgres: one nullable column on the tickets table.
+See [Upgrading](README.md#upgrading).
+
+### Added
+
+- `fixedAmountBilledAt` on tickets: the day a flat price or a `billedAmount` is billed. It is filled
+  in when the amount is typed and can be changed in the ticket view and the admin.
+
+### Changed
+
+- `/support/billing` and `/support/billing/invoice` count the billable time entries of the period,
+  instead of the tickets modified in it (and, on the invoice, their time since creation).
+- A flat price or a recorded `billedAmount` is counted once, in the period of its
+  `fixedAmountBilledAt`. Amounts recorded before the upgrade have no date and are never dated
+  automatically: they are counted on the ticket's first billable time entry, or on its creation
+  without one, and can still move when time is logged later. Volunteer tickets are left out.
+- On an hourly ticket, `billedAmount` covers the month of that date (without one, of that first
+  entry); the time of the other months is charged at the hourly rate. A `billedAmount` of 0 on a
+  flat ticket now wins over its flat rate.
+- The pre-billing totals add the tickets one by one, each rounded to the cent.
+- `from` and `to` must be `YYYY-MM-DD` and `tz` an IANA time zone, otherwise the answer is 400.
+- In the `/support/billing` response, `billedAmount` is now the fixed amount counted in the period;
+  each ticket carries `isFlat` and `hourlyMinutes`, and each entry `hourly`.
+
+### Fixed
+
+- The last day of the period was left out, and the quick periods of the pre-billing view started a
+  day early east of UTC.
+- A flat rate was invoiced at 0, non-billable time was counted, and a `billedAmount` came back in
+  every period.
+- Selecting several time entries of one ticket in their list and deleting them no longer duplicates
+  the ticket's tags, nor is it refused on a transactional database with an automation rule on ticket
+  updates. A ticket already left with duplicated tags is not repaired.
+- **Client portal ticket page** on phones and tablets: below 1280 px it is a single column (it kept an
+  empty 320 px column, which hid the conversation on a phone), the urgent contact and the transfer and
+  invite actions follow the conversation, and long words or links wrap.
+- **Client portal wording**: no more personal first name or initials, and « mot de passe » is spelled
+  correctly on the login page. The portal is a copied template: copy it again to get these fixes.
+
 ## [7.0.0] - 2026-12-11
 
 **Breaking.** Upgrading is recommended: account permissions, portal visibility and attachment access
