@@ -29,6 +29,7 @@ import { ensureTicketCounter, takeTicketNumber } from '../utils/ticketCounter'
 import { FIXED_SLUGS } from '../utils/slugs'
 import { isRegistered } from '../utils/relink'
 import { guardTransaction } from '../utils/atomic'
+import { dateFixedAmount } from '../utils/billing'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -659,6 +660,17 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       ],
     },
     {
+      name: 'fixedAmountBilledAt', access: staffRead,
+      type: 'date',
+      label: 'Date de facturation du montant fixe',
+      // A copy is a new ticket: its amount is dated again.
+      hooks: { beforeDuplicate: [() => null] },
+      admin: {
+        date: { pickerAppearance: 'dayOnly', displayFormat: 'dd/MM/yyyy' },
+        description: 'Remplie à la saisie du montant. Le forfait ou le montant facturé est compté sur la période qui contient cette date.',
+      },
+    },
+    {
       type: 'row',
       fields: [
         ...(options?.documentsCollectionSlug ? [
@@ -962,6 +974,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
         autoPaidAt,
         createTrackWaitingSince(),
         createRestrictClientUpdates(slugs),
+        dateFixedAmount,
       ]),
       afterChange: stopOnRollback([
         createTrackSLA(slugs),

@@ -569,6 +569,8 @@
       "flat": "Forfait",
       "flatAmount": "Montant forfait",
       "billedAmount": "Montant facturé",
+      "billingDate": "Facturé le",
+      "billingDateError": "La date n'a pas été enregistrée.",
       "payment": "Paiement",
       "unpaid": "Non payé",
       "partial": "Partiel",

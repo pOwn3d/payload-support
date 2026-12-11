@@ -704,13 +704,21 @@ server's zone applies (`TZ`), so pass the same `tz` when you call the invoice by
 
 - Time is the billable time entries dated within the period. Non-billable and volunteer tickets, and
   non-billable entries, are left out.
-- A fixed amount is counted once: in the period of the first billable time entry of the ticket, or
-  of its creation when it has none. The plugin does not record what you invoiced: time logged on a
-  ticket that had none, or backdated before its first entry, moves the amount to that period.
+- A fixed amount is counted once: in the period that holds the ticket's `fixedAmountBilledAt`. The
+  date is filled in when the amount is typed (`billedAmount`, or the `flatRateAmount` of a flat
+  ticket) and you can change it, in the ticket view or the admin. **Set it to the day you invoice
+  the amount**: a flat price typed when you quote, or an amount typed after the month it pays for,
+  would otherwise land in the wrong period. Correcting an amount keeps its date; removing the amount
+  removes the date.
+- An amount recorded before this field existed has no date and keeps the former rule: the period of
+  the first billable time entry of the ticket, or of its creation without one. The plugin never
+  dates it afterwards, so time logged or backdated later can move it, and have it billed twice or
+  not at all. Give those tickets a date to settle them.
 - On a flat ticket (`billingType: 'flat'`) it is `billedAmount` when set, else `flatRateAmount`, and
   its time is never charged by the hour.
-- On an hourly ticket a `billedAmount` is the amount of one month, the calendar month of that first
-  entry: it covers the time of that month, and later months are charged at the hourly rate.
+- On an hourly ticket a `billedAmount` is the amount of one month, the calendar month of that date
+  (without a date, of the first entry): it covers the time of that month, and the other months are
+  charged at the hourly rate.
 - Hourly tickets are priced in the pre-billing view, at the rate typed there, each rounded to the
   cent. The invoice has no hourly rate and shows their time at 0.
 
@@ -1082,6 +1090,24 @@ its own and cannot: `payload migrate` only ever reads your application's migrati
 [Database and updates](#database-and-updates).
 
 ## Upgrading
+
+### 7.0 → next release: billing date of fixed amounts
+
+The tickets collection gets one optional date field, `fixedAmountBilledAt`. On a relational database
+(SQLite or Postgres), back it up, then generate and run the migration, in the same deploy:
+
+```bash
+pnpm payload generate:types
+pnpm payload migrate:create fixed-amount-billed-at
+pnpm payload migrate
+```
+
+It adds one nullable column to the tickets table and rewrites no row. Run it before the new code
+serves requests: without the column, reading tickets fails. Nothing to do on MongoDB.
+
+Existing amounts stay undated and are billed as described in [Billing rules](#billing-rules). To
+list the ones to review, filter the tickets that have a `billedAmount` or are flat, and no
+`fixedAmountBilledAt`; set the date of those already invoiced, or still to invoice, by hand.
 
 ### 6.x → 7.0
 

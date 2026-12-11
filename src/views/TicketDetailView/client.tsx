@@ -27,6 +27,9 @@ import { isChannelAddress } from '../../utils/channelRecipients'
 import { fetchTicketMessages } from '../../components/TicketConversation/fetchTicketMessages'
 import { TICKET_TAGS } from '../../utils/ticketTags'
 
+/** `YYYY-MM-DD` of a stored date in the browser's zone, '' without one. */
+const localDay = (value: unknown): string => (value ? new Date(String(value)).toLocaleDateString('en-CA') : '')
+
 export const TicketDetailClient: React.FC = () => {
   const { t } = useTranslation()
   const searchParams = useSearchParams()
@@ -42,6 +45,7 @@ export const TicketDetailClient: React.FC = () => {
   const billingTypeId = useId()
   const flatAmountId = useId()
   const billedAmountId = useId()
+  const billingDateId = useId()
   const paymentStatusId = useId()
 
   const [ticket, setTicket] = useState<Record<string, unknown> | null>(null)
@@ -126,6 +130,7 @@ const [clientTyping, setClientTyping] = useState(false)
   const [tags, setTags] = useState<string[]>([])
   const [addingTag, setAddingTag] = useState(false)
   const [tagError, setTagError] = useState(false)
+  const [billingDateError, setBillingDateError] = useState(false)
 
   // ─── DATA FETCHING ───
   const fetchAll = useCallback(async () => {
@@ -1315,6 +1320,38 @@ const [clientTyping, setClientTyping] = useState(false)
                   <span style={{ fontSize: 12, color: '#9ca3af' }}>€</span>
                 </div>
               </div>
+              {((ticket as any)?.billedAmount != null || ((ticket as any)?.billingType === 'flat' && (ticket as any)?.flatRateAmount != null)) && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <label style={{ fontSize: 12 }} htmlFor={billingDateId}>{t('detail.billing.billingDate')}</label>
+                  <input
+                    id={billingDateId}
+                    // The server dates the amount: remount to show what it stored.
+                    key={String((ticket as any)?.fixedAmountBilledAt ?? '')}
+                    type="date"
+                    defaultValue={localDay((ticket as any)?.fixedAmountBilledAt)}
+                    onBlur={async (e) => {
+                      const day = e.target.value
+                      if (day === localDay((ticket as any)?.fixedAmountBilledAt)) return
+                      setBillingDateError(false)
+                      try {
+                        const res = await fetch(`/api/tickets/${ticketId}`, {
+                          method: 'PATCH', credentials: 'include',
+                          headers: { 'Content-Type': 'application/json' },
+                          // Noon UTC: the same calendar day in nearly every time zone.
+                          body: JSON.stringify({ fixedAmountBilledAt: day ? `${day}T12:00:00.000Z` : null }),
+                        })
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+                        fetchAll()
+                      } catch (err) {
+                        console.error('[support] Billing date not saved:', err)
+                        setBillingDateError(true)
+                      }
+                    }}
+                    style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid #e5e7eb' }}
+                  />
+                </div>
+              )}
+              {billingDateError && <div role="alert" style={{ color: '#dc2626', fontSize: 12 }}>{t('detail.billing.billingDateError')}</div>}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <label style={{ fontSize: 12 }} htmlFor={paymentStatusId}>{t('detail.billing.payment')}</label>
                 <select

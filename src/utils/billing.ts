@@ -5,13 +5,14 @@
  * - Time: the billable time entries dated within the period, whole calendar days
  *   of the requested time zone.
  * - A fixed amount (a flat price, or the `billedAmount` of an hourly ticket) is
- *   counted once: in the period of the ticket's first billable time entry, or of
- *   its creation when it has none.
+ *   counted once: in the period holding its `fixedAmountBilledAt`. An amount
+ *   recorded before that field existed has none and keeps the former rule: the
+ *   period of the first billable time entry, or of the creation without one.
  * - A flat ticket is never charged by the hour. On an hourly ticket, a
- *   `billedAmount` covers the calendar month of that first entry; later months are
- *   charged at the hourly rate.
+ *   `billedAmount` covers the calendar month of that date (without one, of the
+ *   first entry and anything before); other time is charged at the hourly rate.
  */
-import type { Payload, PayloadRequest, Where } from 'payload'
+import type { CollectionBeforeChangeHook, Payload, PayloadRequest, Where } from 'payload'
 import type { CollectionSlugs } from './slugs'
 import { dbFind } from './db'
 import { agentTicketWhere, withScope } from './teamAccess'
@@ -43,6 +44,7 @@ interface TicketDoc {
   billedAmount?: number | null
   flatRateAmount?: number | null
   volunteer?: boolean | null
+  fixedAmountBilledAt?: string | null
   [field: string]: unknown
 }
 
@@ -108,12 +110,38 @@ export function parsePeriod(from: string, to: string, timeZone?: string | null):
   }
 }
 
-/** First instant of the month following the one `instant` falls in. */
-function nextMonth(instant: number, timeZone: string): number {
+/** First instant of the month `instant` falls in, and of the following one. */
+function monthOf(instant: number, timeZone: string): [number, number] {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric' }).formatToParts(instant)
   const part = (type: string) => Number(parts.find((p) => p.type === type)?.value)
   // `month` is 1-based, so `Date.UTC` reads it as the following month.
-  return midnight(Date.UTC(part('year'), part('month'), 1), timeZone)
+  return [0, 1].map((n) => midnight(Date.UTC(part('year'), part('month') - 1 + n, 1), timeZone)) as [number, number]
+}
+
+type AmountFields = Partial<Pick<TicketDoc, 'billingType' | 'billedAmount' | 'flatRateAmount' | 'fixedAmountBilledAt'>>
+
+/** What a ticket charges apart from the hourly rate, null when nothing is recorded. */
+const fixedAmountOf = (t: AmountFields): number | null =>
+  (t.billingType === 'flat' ? t.billedAmount ?? t.flatRateAmount : t.billedAmount) ?? null
+
+const instantOf = (date: string | Date | null | undefined): number | null => (date ? new Date(date).getTime() : null)
+
+/**
+ * Dates a fixed amount when it is typed in, unless it already carries a date. A
+ * correction keeps what it has: an amount recorded without a date is never dated
+ * afterwards, since it may already have been invoiced.
+ */
+export const dateFixedAmount: CollectionBeforeChangeHook = ({ data, originalDoc, operation }) => {
+  // On a duplication `originalDoc` is the source ticket: the copy starts blank.
+  const previous: AmountFields = operation === 'update' ? originalDoc ?? {} : {}
+  const next: AmountFields = { ...previous, ...data }
+  const amount = fixedAmountOf(next)
+  if (amount && !fixedAmountOf(previous) && !next.fixedAmountBilledAt) {
+    data.fixedAmountBilledAt = new Date().toISOString()
+  } else if (amount === null && (['billedAmount', 'flatRateAmount'] as const).some((f) => (next[f] ?? null) !== (previous[f] ?? null))) {
+    data.fixedAmountBilledAt = null
+  }
+  return data
 }
 
 export const roundCents = (amount: number): number => Math.round(amount * 100) / 100
@@ -186,8 +214,9 @@ export async function collectBilling(
   ]
   const within = (field: string): Where => ({ and: [{ [field]: { greater_than_equal: start } }, { [field]: { less_than: end } }] })
   const selections: Where[] = [
-    // Tickets without an entry: a flat price may belong to their creation period.
-    { or: (options.includeIdle ? ['createdAt', 'updatedAt', 'resolvedAt'] : ['createdAt']).map(within) },
+    // Tickets without an entry: a fixed amount may belong to their billing date, or
+    // to their creation period when it has none.
+    { or: ['fixedAmountBilledAt', 'createdAt', ...(options.includeIdle ? ['updatedAt', 'resolvedAt'] : [])].map(within) },
     ...chunks(workedIds).map((ids): Where => ({ id: { in: ids } })),
   ]
 
@@ -198,7 +227,7 @@ export async function collectBilling(
       where: withScope({ and: [...base, selection] }, scope),
       // depth 2: callers read ticket.project.client.company.
       depth: 2,
-      select: { ...options.select, billingType: true, flatRateAmount: true, billedAmount: true, volunteer: true, createdAt: true },
+      select: { ...options.select, billingType: true, flatRateAmount: true, billedAmount: true, volunteer: true, createdAt: true, fixedAmountBilledAt: true },
     })
     for (const doc of docs) {
       if (doc.volunteer !== true) tickets.set(String(doc.id), doc)
@@ -208,10 +237,10 @@ export async function collectBilling(
   const isFlat = (t: TicketDoc) => t.billingType === 'flat'
   const hasFixedAmount = (t: TicketDoc) => isFlat(t) || Boolean(t.billedAmount)
 
-  // Where else these tickets were worked on, to count their amount only once.
+  // Where else the undated ones were worked on, to count their amount only once.
   const firstWorkBefore = new Map<string, number>()
   const workedElsewhere = new Set<string>()
-  const fixedIds = [...tickets.values()].filter(hasFixedAmount).map((t) => t.id)
+  const fixedIds = [...tickets.values()].filter((t) => hasFixedAmount(t) && !t.fixedAmountBilledAt).map((t) => t.id)
   for (const ids of chunks(fixedIds)) {
     const others = await findAll<EntryDoc>(payload, slugs.timeEntries, {
       where: { and: [{ ticket: { in: ids } }, { or: [{ date: { less_than: start } }, { date: { greater_than_equal: end } }] }] },
@@ -235,19 +264,25 @@ export async function collectBilling(
     const minutes = workedEntries.reduce((sum, e) => sum + e.duration, 0)
     const before = firstWorkBefore.get(key)
 
-    let flatAmount: number | null = null
-    if (hasFixedAmount(ticket) && before === undefined) {
-      const created = Date.parse(ticket.createdAt)
-      const countedHere = workedEntries.length > 0
-        || (!workedElsewhere.has(key) && created >= Date.parse(start) && created < Date.parse(end))
-      // `??`: a `billedAmount` of 0 typed on a flat ticket wins over its flat rate.
-      if (countedHere) flatAmount = ticket.billedAmount ?? ticket.flatRateAmount ?? 0
-    }
-
-    // On an hourly ticket, the recorded amount stands for the month of the first work.
+    const billedOn = instantOf(ticket.fixedAmountBilledAt)
+    const inPeriod = (instant: number) => instant >= Date.parse(start) && instant < Date.parse(end)
+    // Undated amounts only: the former rule reads the first billable work.
     const firstWork = before ?? (workedEntries.length ? Date.parse(workedEntries[0].date) : undefined)
-    const coveredUntil = ticket.billedAmount && firstWork !== undefined ? nextMonth(firstWork, timeZone) : -Infinity
-    const entries = workedEntries.map((e) => ({ ...e, hourly: !isFlat(ticket) && Date.parse(e.date) >= coveredUntil }))
+
+    const countedHere = billedOn !== null
+      ? inPeriod(billedOn)
+      : before === undefined && (workedEntries.length > 0 || (!workedElsewhere.has(key) && inPeriod(Date.parse(ticket.createdAt))))
+    // `??` in `fixedAmountOf`: a `billedAmount` of 0 on a flat ticket wins over its flat rate.
+    const flatAmount = hasFixedAmount(ticket) && countedHere ? fixedAmountOf(ticket) ?? 0 : null
+
+    // On an hourly ticket, the recorded amount stands for one month.
+    let covered: [number, number] | null = null
+    if (ticket.billedAmount) {
+      if (billedOn !== null) covered = monthOf(billedOn, timeZone)
+      else if (firstWork !== undefined) covered = [-Infinity, monthOf(firstWork, timeZone)[1]]
+    }
+    const isCovered = (instant: number) => covered !== null && instant >= covered[0] && instant < covered[1]
+    const entries = workedEntries.map((e) => ({ ...e, hourly: !isFlat(ticket) && !isCovered(Date.parse(e.date)) }))
     const hourlyMinutes = entries.reduce((sum, e) => sum + (e.hourly ? e.duration : 0), 0)
 
     const hasNoTimeEntries = !withAnyEntry.has(key)

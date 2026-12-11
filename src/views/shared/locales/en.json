@@ -569,6 +569,8 @@
       "flat": "Flat rate",
       "flatAmount": "Flat amount",
       "billedAmount": "Billed amount",
+      "billingDate": "Billed on",
+      "billingDateError": "The date was not saved.",
       "payment": "Payment",
       "unpaid": "Unpaid",
       "partial": "Partial",

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest'
 import type { Payload } from 'payload'
 import { buildTestPayload, Users, Media } from './buildTestPayload'
 import { createBillingEndpoint } from '../../endpoints/billing'
@@ -27,13 +27,25 @@ beforeAll(async () => {
   clientId = (await payload.create({ collection: 'support-clients', data: { email: 'bill@example.com', password: PW, firstName: 'B', lastName: 'L', company: 'ACME Corp' }, overrideAccess: true })).id
 }, 60_000)
 
-async function ticket(createdAt: string, data: Record<string, unknown> = {}) {
+type Doc = { id: number; ticketNumber: string; createdAt: string; fixedAmountBilledAt?: string | null }
+
+async function create(createdAt: string, data: Record<string, unknown> = {}) {
   const doc = await payload.create({
     collection: 'tickets',
     data: { subject: `billing-${++seq}`, client: clientId, status: 'open', priority: 'normal', createdAt, ...data } as never,
     overrideAccess: true,
   })
-  return doc as unknown as { id: number; ticketNumber: string; createdAt: string }
+  return doc as unknown as Doc
+}
+
+async function update(id: number, data: Record<string, unknown>) {
+  return (await payload.update({ collection: 'tickets', id, data: data as never, overrideAccess: true })) as unknown as Doc
+}
+
+/** A ticket as recorded before the billing date existed: its amount carries none. */
+async function ticket(createdAt: string, data: Record<string, unknown> = {}) {
+  const doc = await create(createdAt, data)
+  return doc.fixedAmountBilledAt ? update(doc.id, { fixedAmountBilledAt: null }) : doc
 }
 
 async function entry(ticketId: number, date: string, duration: number, billable = true) {
@@ -289,5 +301,121 @@ describe('empty period', () => {
     expect((await report(`from=2022-02-01&to=2022-02-28&projectId=${busy.id}`)).grandTotalMinutes).toBe(30)
     expect((await report(`from=2022-02-01&to=2022-02-28&projectId=${quiet.id}`)).groups).toEqual([])
     expect(await invoice(`from=2022-02-01&to=2022-02-28&projectId=${quiet.id}`)).toMatchObject({ count: 0, amount: '0.00 €' })
+  })
+})
+
+describe('B3: a fixed amount is billed on its recorded date', () => {
+  // Only the clock is faked: it is what dates an amount when it is typed in.
+  const on = (instant: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(instant))
+  }
+  afterEach(() => { vi.useRealTimers() })
+
+  const month = (m: string) => {
+    const [y, n] = m.split('-').map(Number)
+    return `from=${m}-01&to=${m}-${new Date(Date.UTC(y, n, 0)).getUTCDate()}&tz=UTC`
+  }
+
+  it('does not bill it again when time is logged later', async () => {
+    on('2010-01-28T09:00:00.000Z')
+    const t = await create('2010-01-28T09:00:00.000Z', { billedAmount: 300 })
+    expect(await invoice(month('2010-01'))).toMatchObject({ count: 1, amount: '300.00 €' })
+
+    await entry(t.id, '2010-02-03T10:00:00.000Z', 60)
+    expect(await invoice(month('2010-02'))).toMatchObject({ amount: '0.00 €' })
+    expect(rowOf(await report(month('2010-02')), t.id)).toMatchObject({ billedAmount: null, hourlyMinutes: 60 })
+    expect(await invoice(month('2010-01'))).toMatchObject({ count: 1, amount: '300.00 €' })
+    expect(rowOf(await report(month('2010-01')), t.id)).toMatchObject({ billedAmount: 300 })
+  })
+
+  it('bills an amount typed in later on a ticket worked on before', async () => {
+    const t = await create('2011-01-02T09:00:00.000Z')
+    await entry(t.id, '2011-01-10T10:00:00.000Z', 60)
+    expect(await invoice(month('2011-01'))).toMatchObject({ amount: '0.00 €' })
+
+    await entry(t.id, '2011-03-10T10:00:00.000Z', 30)
+    on('2011-03-20T09:00:00.000Z')
+    await update(t.id, { billedAmount: 900 })
+    expect(await invoice(month('2011-03'))).toMatchObject({ count: 1, amount: '900.00 €' })
+    // The amount covers March; January stays charged by the hour, as it was.
+    expect(rowOf(await report(month('2011-03')), t.id)).toMatchObject({ billedAmount: 900, hourlyMinutes: 0 })
+    expect(await invoice(month('2011-01'))).toMatchObject({ amount: '0.00 €' })
+    expect(rowOf(await report(month('2011-01')), t.id)).toMatchObject({ billedAmount: null, hourlyMinutes: 60 })
+  })
+
+  it('bills an amount typed in later on a ticket without any time entry', async () => {
+    const t = await create('2012-01-05T09:00:00.000Z')
+    on('2012-03-15T09:00:00.000Z')
+    await update(t.id, { billedAmount: 400 })
+
+    expect(await invoice(month('2012-03'))).toMatchObject({ count: 1, time: '0h00', amount: '400.00 €' })
+    expect(rowOf(await report(month('2012-03')), t.id)).toMatchObject({ billedAmount: 400 })
+    expect(await invoice(month('2012-01'))).toMatchObject({ count: 0, amount: '0.00 €' })
+  })
+
+  it('dates a flat price too, and follows the date when it is changed', async () => {
+    on('2013-02-10T09:00:00.000Z')
+    const t = await create('2013-01-02T09:00:00.000Z', { billingType: 'flat', flatRateAmount: 500 })
+    expect(t.fixedAmountBilledAt).toBe('2013-02-10T09:00:00.000Z')
+
+    await update(t.id, { fixedAmountBilledAt: '2013-04-30T12:00:00.000Z' })
+    expect(await invoice(month('2013-02'))).toMatchObject({ count: 0 })
+    expect(await invoice(month('2013-04'))).toMatchObject({ count: 1, amount: '500.00 €' })
+  })
+
+  it('keeps a date given with the amount, read in the requested time zone', async () => {
+    const t = await create('2014-01-02T09:00:00.000Z', { billedAmount: 120, fixedAmountBilledAt: '2014-03-31T22:30:00.000Z' })
+    expect(rowOf(await report('from=2014-04-01&to=2014-04-30&tz=Europe/Paris'), t.id)).toMatchObject({ billedAmount: 120 })
+    expect(rowOf(await report('from=2014-03-01&to=2014-03-31&tz=UTC'), t.id)).toMatchObject({ billedAmount: 120 })
+  })
+
+  it('keeps the date when the amount is corrected or the ticket edited', async () => {
+    on('2015-01-15T09:00:00.000Z')
+    const t = await create('2015-01-02T09:00:00.000Z', { billedAmount: 300 })
+    on('2015-03-15T09:00:00.000Z')
+    expect((await update(t.id, { billedAmount: 320 })).fixedAmountBilledAt).toBe('2015-01-15T09:00:00.000Z')
+    expect((await update(t.id, { priority: 'high' })).fixedAmountBilledAt).toBe('2015-01-15T09:00:00.000Z')
+    expect(await invoice(month('2015-03'))).toMatchObject({ count: 0, amount: '0.00 €' })
+  })
+
+  it('forgets the date with the amount, and dates the next one anew', async () => {
+    on('2009-01-15T09:00:00.000Z')
+    const t = await create('2009-01-02T09:00:00.000Z', { billedAmount: 300 })
+    expect((await update(t.id, { billedAmount: null })).fixedAmountBilledAt ?? null).toBeNull()
+    on('2009-03-15T09:00:00.000Z')
+    expect((await update(t.id, { billedAmount: 200 })).fixedAmountBilledAt).toBe('2009-03-15T09:00:00.000Z')
+  })
+
+  it('never dates an amount recorded before the date existed', async () => {
+    const t = await ticket('2008-01-02T09:00:00.000Z', { billedAmount: 300 })
+    on('2008-03-15T09:00:00.000Z')
+    for (const data of [{ priority: 'high' }, { billedAmount: 310 }]) {
+      expect((await update(t.id, data)).fixedAmountBilledAt ?? null).toBeNull()
+    }
+    // Same rule as before: the creation period of a ticket without time.
+    expect(await invoice(month('2008-01'))).toMatchObject({ count: 1, amount: '310.00 €' })
+    expect(await invoice(month('2008-03'))).toMatchObject({ count: 0 })
+  })
+
+  it('keeps a date set before the amount was typed', async () => {
+    const t = await create('2006-01-02T09:00:00.000Z', { fixedAmountBilledAt: '2006-02-15T12:00:00.000Z' })
+    on('2006-05-15T09:00:00.000Z')
+    expect((await update(t.id, { billedAmount: 80 })).fixedAmountBilledAt).toBe('2006-02-15T12:00:00.000Z')
+  })
+
+  it('keeps the date when only the billing type is switched back and forth', async () => {
+    on('2005-01-15T09:00:00.000Z')
+    const t = await create('2005-01-02T09:00:00.000Z', { billingType: 'flat', flatRateAmount: 500 })
+    on('2005-03-15T09:00:00.000Z')
+    await update(t.id, { billingType: 'hourly' })
+    expect((await update(t.id, { billingType: 'flat' })).fixedAmountBilledAt).toBe('2005-01-15T09:00:00.000Z')
+  })
+
+  it('does not copy the date to a duplicated ticket', async () => {
+    const t = await create('2007-01-02T09:00:00.000Z', { billedAmount: 50, fixedAmountBilledAt: '2007-01-15T12:00:00.000Z' })
+    on('2007-05-15T09:00:00.000Z')
+    const copy = (await payload.duplicate({ collection: 'tickets', id: t.id, data: { ticketNumber: `DUP-${t.id}` } as never, overrideAccess: true })) as unknown as Doc
+    expect(copy.fixedAmountBilledAt).toBe('2007-05-15T09:00:00.000Z')
   })
 })

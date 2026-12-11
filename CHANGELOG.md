@@ -8,14 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 **Billed amounts change.** Compare the periods you have not invoiced yet before relying on them.
 
+**Database migration required** on SQLite and Postgres: one nullable column on the tickets table.
+See [Upgrading](README.md#upgrading).
+
+### Added
+
+- `fixedAmountBilledAt` on tickets: the day a flat price or a `billedAmount` is billed. It is filled
+  in when the amount is typed and can be changed in the ticket view and the admin.
+
 ### Changed
 
 - `/support/billing` and `/support/billing/invoice` count the billable time entries of the period,
   instead of the tickets modified in it (and, on the invoice, their time since creation).
-- A flat price or a recorded `billedAmount` is counted once, on the ticket's first billable time
-  entry, or on its creation without one. Volunteer tickets are left out.
-- On an hourly ticket, `billedAmount` covers the month of that first entry; the time of later months
-  is charged at the hourly rate. A `billedAmount` of 0 on a flat ticket now wins over its flat rate.
+- A flat price or a recorded `billedAmount` is counted once, in the period of its
+  `fixedAmountBilledAt`. Amounts recorded before the upgrade have no date and are never dated
+  automatically: they are counted on the ticket's first billable time entry, or on its creation
+  without one, and can still move when time is logged later. Volunteer tickets are left out.
+- On an hourly ticket, `billedAmount` covers the month of that date (without one, of that first
+  entry); the time of the other months is charged at the hourly rate. A `billedAmount` of 0 on a
+  flat ticket now wins over its flat rate.
 - The pre-billing totals add the tickets one by one, each rounded to the cent.
 - `from` and `to` must be `YYYY-MM-DD` and `tz` an IANA time zone, otherwise the answer is 400.
 - In the `/support/billing` response, `billedAmount` is now the fixed amount counted in the period;
