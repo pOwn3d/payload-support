@@ -17,6 +17,8 @@ import { copyLegacyAttachments } from '@consilioweb/payload-support'
 
 const apply = process.argv.includes('--apply')
 const imported = await import(pathToFileURL(findConfig()).toString())
+// Never push the development schema: on a migrated database it crashes or writes.
+process.env.PAYLOAD_MIGRATING = 'true'
 const payload = await getPayload({ config: await (imported.default ?? imported) })
 
 const result = await copyLegacyAttachments(payload, { apply })

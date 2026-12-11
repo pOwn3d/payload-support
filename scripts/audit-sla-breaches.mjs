@@ -71,6 +71,8 @@ const minutesBetween = (a, b) => Math.round((new Date(a).getTime() - new Date(b)
 
 async function main() {
   const config = await import(pathToFileURL(findConfig()).href).then((m) => m.default)
+  // Never push the development schema: on a migrated database it crashes or writes.
+  process.env.PAYLOAD_MIGRATING = 'true'
   const payload = await getPayload({ config })
 
   let rows

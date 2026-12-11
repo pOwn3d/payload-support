@@ -84,6 +84,8 @@ async function main() {
   const configPath = findConfig()
   const imported = await import(pathToFileURL(configPath).toString())
   const config = await (imported.default ?? imported)
+  // Never push the development schema: on a migrated database it crashes or writes.
+  process.env.PAYLOAD_MIGRATING = 'true'
   const payload = await getPayload({ config })
 
   const candidates = [...ORDERED_SLUGS, ...extraSlugs]
