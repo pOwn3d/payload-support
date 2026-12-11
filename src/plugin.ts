@@ -32,11 +32,13 @@ import {
   createSupportMcpKeysCollection,
   createSupportMcpAuditLogsCollection,
   createSupportReplyDraftsCollection,
+  createTicketAttachmentsCollection,
 } from './collections'
 import { PayloadRateLimitStore } from './utils/rateLimiter'
 import { DEFAULT_RETENTION, PURGE_LOGS_TASK_SLUG, runScheduledPurge } from './utils/retention'
 import { SUPPORT_STAFF_SLUG_CONFIG_KEY } from './utils/readSettings'
 import { guardStaffAccess } from './utils/staffAccountAccess'
+import { SUPPORT_SLUGS_CONFIG_KEY, usesSupportAttachments } from './utils/attachments'
 
 function viewConfig(component: string, path: string): AdminViewConfig {
   return { Component: component, path: path as `/${string}` }
@@ -121,6 +123,11 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     ]
     if (config?.rateLimitStore === 'payload') {
       supportCollections.push(createSupportRateLimitsCollection(slugs.rateLimits))
+    }
+
+    // Private attachment storage, unless the host brings its own collection.
+    if (usesSupportAttachments(slugs)) {
+      supportCollections.push(createTicketAttachmentsCollection(slugs, config?.attachments))
     }
 
     // Auth logs (conditional)
@@ -255,6 +262,7 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
       custom: {
         ...incomingConfig.custom,
         [SUPPORT_STAFF_SLUG_CONFIG_KEY]: slugs.users,
+        [SUPPORT_SLUGS_CONFIG_KEY]: slugs,
       },
       collections: config?.skipCollections
         ? existingCollections

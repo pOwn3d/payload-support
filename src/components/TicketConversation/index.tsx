@@ -26,6 +26,7 @@ import { useFeatures } from './hooks/useFeatures'
 import { SkeletonText } from './SkeletonText'
 import { RewriteDropdown } from './RewriteDropdown'
 import { AdminErrorBoundary } from '../../views/shared/ErrorBoundary'
+import { attachedFiles } from '../../portal/attachmentUpload'
 import '../../styles/theme.css'
 
 const TicketConversationInner: React.FC = () => {
@@ -629,9 +630,7 @@ const TicketConversationInner: React.FC = () => {
                           {/* Attachments */}
                           {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                             <div style={{ marginTop: '8px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                              {msg.attachments.map((att, i) => {
-                                const file = typeof att.file === 'object' ? att.file : null
-                                if (!file) return null
+                              {attachedFiles(msg.attachments).map((file, i) => {
                                 const mime = (file.mimeType || file.filename || '').toLowerCase()
                                 const isImage = mime.includes('image/') || /\.(png|jpg|jpeg|webp|gif|svg)$/i.test(file.filename || '')
                                 const isGif = mime.includes('image/gif') || /\.gif$/i.test(file.filename || '')

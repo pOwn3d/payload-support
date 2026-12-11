@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { uploadAttachments } from '../../../portal/attachmentUpload'
 
 export function useTicketActions(
   id: string | number | undefined,
@@ -113,17 +114,12 @@ export function useTicketActions(
     if (!extMsgBody.trim() || !id) return
     setSendingExtMsg(true)
     try {
-      const uploadedIds: number[] = []
-      for (const file of extMsgFiles) {
-        if (file.size > 1 * 1024 * 1024) continue
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('_payload', JSON.stringify({ alt: file.name }))
-        const uploadRes = await fetch('/api/media', { method: 'POST', credentials: 'include', body: formData })
-        if (uploadRes.ok) {
-          const d = await uploadRes.json()
-          if (d.doc?.id) uploadedIds.push(d.doc.id)
-        }
+      let uploaded
+      try {
+        uploaded = await uploadAttachments(extMsgFiles.filter((f) => f.size <= 1 * 1024 * 1024))
+      } catch (err) {
+        alert(err instanceof Error ? err.message : String(err))
+        return
       }
 
       const messageData: Record<string, unknown> = {
@@ -136,8 +132,8 @@ export function useTicketActions(
       if (extMsgDate) {
         messageData.createdAt = new Date(extMsgDate).toISOString()
       }
-      if (uploadedIds.length > 0) {
-        messageData.attachments = uploadedIds.map((mid) => ({ file: mid }))
+      if (uploaded.length > 0) {
+        messageData.attachments = uploaded
       }
 
       const res = await fetch('/api/ticket-messages', {

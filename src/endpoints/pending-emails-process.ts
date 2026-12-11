@@ -1,5 +1,6 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { copyAttachmentRows } from '../utils/attachments'
 import { escapeHtml } from '../utils/emailTemplate'
 import { requireAdmin, handleAuthError } from '../utils/auth'
 import { readSupportSettings } from '../utils/readSettings'
@@ -71,9 +72,7 @@ export function createPendingEmailsProcessEndpoint(slugs: CollectionSlugs): Endp
           return Response.json({ error: 'No client associated with this pending email' }, { status: 400 })
         }
 
-        const attachments = (pendingEmail.attachments as Array<{ file: { id: number } | number }> | undefined)?.map((a: any) => ({
-          file: typeof a.file === 'object' ? a.file.id : a.file,
-        })) || []
+        const attachments = copyAttachmentRows(pendingEmail.attachments)
 
         if (action === 'ignore') {
           await dbUpdate(payload, slugs.pendingEmails, {

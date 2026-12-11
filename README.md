@@ -8,7 +8,7 @@
 
 ## About
 
-`supportPlugin()` turns a Payload 3 admin into a helpdesk: it injects 14 to 28 collections
+`supportPlugin()` turns a Payload 3 admin into a helpdesk: it injects 14 to 29 collections
 (depending on the feature flags), 13 admin views and around 60 REST endpoints covering the whole
 ticket lifecycle — intake, assignment, SLA, replies by email or live chat, resolution, CSAT and
 billing. It is aimed at agencies and product teams who already run Payload and do not want to pay
@@ -185,7 +185,7 @@ renders its own `<html>`/`<body>` (lines 13 and 24) as a Next.js **root layout**
 resolved from `node_modules`, so there is no `./portal` export and `plugin.ts` registers no Next
 route — adding one would break at import time in every host app.
 
-The sources are published in the tarball (`files` includes `src`, 36 files), so copy them out of
+The sources are published in the tarball (`files` includes `src`), so copy them out of
 `node_modules` into a route group of your own `app/` directory. Two directories have to be
 renamed on the way in — the shipped names are plain folders, not Next.js route syntax — and
 `layout.tsx` has to sit at the **group** level, because it renders its own `<html>`/`<body>`
@@ -258,6 +258,7 @@ plugin upgrades do not update it. Diff it against
 | `userCollectionSlug` | `string` | `'users'` | The staff/agent auth collection. |
 | `allowedEmailDomains` | `string[]` | — | Restricts Google OAuth **auto-registration** to these domains. Existing accounts are unaffected. |
 | `collectionSlugs` | `object` | see [Collections](#collections) | Per-collection slug overrides. |
+| `attachments` | `{ staticDir?, mimeTypes? }` | `private/ticket-attachments`, documents, images, video, zip | Storage of the plugin's `ticket-attachments` collection. See [Attachments](#attachments). |
 | `notificationSlug` | `string` | `'admin-notifications'` | Collection the plugin writes admin notifications to. |
 | `conversationComponent` | `string` | `'@consilioweb/payload-support/components/TicketConversation'` | Import path of the conversation UI field rendered on a ticket. |
 | `projectCollectionSlug` | `string` | — | When set, adds a `project` relationship to tickets (and enables per-project billing). |
@@ -418,6 +419,7 @@ schema change like any other: generate a migration and run it, in the same deplo
 |---|---|
 | `retention` (when you pass it) | Payload's own `payload-jobs` collection and `payload-jobs-stats` global — **only if your app had no jobs at all**. Declaring a task is what turns Payload's queue on, and that is why the option is opt-in: a support plugin has no business adding two tables to every install. Leave it unset and purge from your own cron against the admin endpoint instead. |
 | `rateLimitStore: 'payload'` | `support-rate-limits` |
+| `collectionSlugs.media` (your own attachment collection) | removes `ticket-attachments` |
 | `features.authLogs` | `auth-logs` |
 | `features.timeTracking` | `time-entries` |
 | `features.emailTracking` | `email-logs` |
@@ -433,6 +435,32 @@ schema change like any other: generate a migration and run it, in the same deplo
 Turning a flag **off** does not drop the table; the collection simply stops being registered, and
 its rows become unreachable through Payload while still occupying the database. Drop it explicitly
 if that is what you want — see [Uninstall](#uninstall).
+
+## Attachments
+
+Files of ticket messages and pending emails live in the plugin's `ticket-attachments` collection.
+A message references them in `attachments[].uploads` (an array of ids). `attachments[].file` still
+points at your `media` collection and holds what was written by earlier versions.
+
+- Files are served by `/api/ticket-attachments/file/<name>`, which checks access. Keep
+  `attachments.staticDir` outside `public/`, on a persistent disk, in your backups and out of what a
+  deploy overwrites. With a storage adapter (S3 and the like), add `ticket-attachments` to it and
+  keep its access control on.
+- A portal account can only attach files it uploaded.
+- SVG and HTML are refused by default; change the list with `attachments.mimeTypes`.
+- An agent's reply email says that files are attached; they are opened from the portal.
+- The ticket transfer email lists the files as links that need a session: an outside recipient
+  cannot open them.
+- Server code of yours that stores incoming files (an inbound email adapter) should upload them to
+  `ticket-attachments` too.
+
+**Bringing your own collection.** Set `collectionSlugs: { media: 'your-collection' }` and
+`ticket-attachments` is not registered: rows keep using `attachments[].file`. Your collection needs
+a `client` relationship to `support-clients`, set by your server on upload, otherwise portal
+accounts cannot attach anything and account deletion removes no file. Its access rules are yours.
+
+Images pasted **inside** the text of a message are not attachments: they are still uploaded to
+`media` and referenced by URL.
 
 ## Deployment adapters
 
@@ -583,6 +611,7 @@ to stay enabled for the endpoint to be registered.
 | `GET` | `/support/email-stats` | **staff**, rate-limited | Email pipeline aggregate. Was reachable by any authenticated session before 3.0.1. |
 | `GET` | `/support/export-data` | client | GDPR data export. |
 | `POST` | `/support/delete-account` | client | GDPR right to erasure. |
+| `GET` | `/support/attachment-target` | staff, client | Collection and row field the upload forms use. |
 | `POST` | `/support/merge-clients` | staff | Merge two client records. |
 
 **Google OAuth, CSRF state.** `{ "action": "login" }` now answers with a `Set-Cookie:
@@ -698,18 +727,12 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 
 "Staff" is `userCollectionSlug` (default `users`), "client" is a `support-clients` user.
 
-`collectionSlugs` accepts 22 keys: `tickets`, `ticketMessages`, `supportClients`, `timeEntries`,
+`collectionSlugs` accepts 24 keys: `tickets`, `ticketMessages`, `supportClients`, `timeEntries`,
 `cannedResponses`, `ticketActivityLog`, `satisfactionSurveys`, `knowledgeBase`, `chatMessages`,
 `pendingEmails`, `emailLogs`, `authLogs`, `webhookEndpoints`, `slaPolicies`, `macros`,
-`ticketStatuses`, `ticketFeedback`, `rateLimits`, `counters`, `mcpKeys`, `mcpAuditLogs` and
-`replyDrafts`. Three caveats:
+`ticketStatuses`, `ticketFeedback`, `rateLimits`, `counters`, `mcpKeys`, `mcpAuditLogs`,
+`replyDrafts`, `media` and `attachments` (see [Attachments](#attachments)). Two caveats:
 
-- **`media` has no key, and it is the blocking one.** The internal `CollectionSlugs` type carries a
-  `media` slug (default `media`) and uses it as the `relationTo` of the attachment fields on
-  `ticket-messages` and `pending-emails`, but `collectionSlugs` exposes no way to set it. If your
-  uploads collection is named anything else, Payload throws `InvalidFieldRelationship` at config
-  sanitisation and the whole `payload.config.ts` fails to build. Your uploads collection has to be
-  named `media`.
 - Three slugs are genuinely fixed: `ticketFeedback` is accepted but ignored, and
   `ticket-collaborators` and `client-summaries` have no key at all — those three files write their
   own `slug:` as a literal.
@@ -720,6 +743,7 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 | Slug | Injected | Role | Read | Write |
 |---|---|---|---|---|
 | `tickets` | always | The tickets themselves | staff; clients see the tickets they own or collaborate on, without billing amounts or the AI summary | staff; a client create keeps only `subject`, `category`, `priority`, `project` |
+| `ticket-attachments` | unless `collectionSlugs.media` | Files of the messages, stored outside `public/` | staff; a client reads what they uploaded and what a message they can read carries | staff and clients create; update and delete are staff only |
 | `ticket-messages` | always | Conversation, internal notes, scheduled replies | staff; clients see non-internal, already-sent messages of their tickets | staff; clients only on an accessible ticket; they may only edit, withdraw or mark as solution their own messages |
 | `support-clients` | always | Portal auth collection (2FA, OAuth, notification preferences) | staff; a client reads their own row | staff; a client updates their own row minus `email`, `tier`, `accountManager`, `opportunities`, `notes`, `googleId` and the 2FA internals |
 | `ticket-collaborators` | always | Extra clients invited on a ticket — source of truth for client read scope | staff and the invited client | staff only (`update` denied to everyone); the invite endpoint writes with `overrideAccess`. **Fixed slug.** |
@@ -833,7 +857,7 @@ Email **contact@consilioweb.fr** instead of opening a public issue.
 ### Best practices
 
 - Set a strong `PAYLOAD_SECRET` and a real `CRON_SECRET`.
-- Restrict read access on your `media` collection to the ticket owner.
+- Review who can read your `media` collection: images pasted inside messages are stored there.
 - Put the app behind a trusted proxy so `x-forwarded-for` is meaningful.
 - Rotate every webhook endpoint secret that existed before 3.0.0 — the legacy transport sent it in
   clear on every delivery.
@@ -859,7 +883,7 @@ of it. This section is what you need to fill in your record of processing activi
 
 ### What the plugin stores
 
-It registers **up to 28 collections** (14 always, 14 behind a feature flag — see
+It registers **up to 29 collections** (14 always, 15 behind a flag or an option — see
 [Options that change the schema](#options-that-change-the-schema)). The ones holding personal data:
 
 | Collection | Personal data it holds |
@@ -867,6 +891,7 @@ It registers **up to 28 collections** (14 always, 14 behind a feature flag — s
 | `support-clients` | Identity, email, phone, company, hashed password, Google id, 2FA state, notification preferences |
 | `tickets` | Subject and description written by the client, assignment, billing amounts |
 | `ticket-messages` | Full conversation, internal notes, attachments, sender addresses |
+| `ticket-attachments` | The attached files and who uploaded them |
 | `ticket-collaborators` | Email of every invited person, whether or not they have an account |
 | `ticket-activity-log` | Who did what and when, on every ticket |
 | `satisfaction-surveys`, `ticket-feedback` | Rating and free-text comment, attributed |
@@ -883,9 +908,9 @@ It registers **up to 28 collections** (14 always, 14 behind a feature flag — s
 
 Two things live **outside** those collections:
 
-- **Attachments are stored in your own `media` collection**, because that is the `relationTo` of the
-  attachment fields on `ticket-messages` and `pending-emails`. They are not the plugin's to manage,
-  but `POST /support/delete-account` does delete the files attached to a deleted client's tickets.
+- **Files written before the `ticket-attachments` collection** stay in your `media` collection,
+  including after [copying them](#upgrading-from-6x). Account deletion cannot tell who uploaded
+  them and leaves them there (it logs how many): review and remove them yourself.
 - **Three `payload-preferences` keys** are written by the plugin: `support-settings` (instance
   settings), `support-user-prefs-<userId>` (one row per agent) and `support-round-robin` (assignment
   cursor). None of them holds client data, but the per-agent key carries a staff account id.
@@ -939,7 +964,7 @@ turn the pixel — and the `email-logs` collection — off entirely.
 | Right | Endpoint |
 |---|---|
 | Access (art. 15) and portability (art. 20) | `GET /support/export-data`. The JSON is split in two: `providedByYou` (art. 20) and `derivedData` (art. 15 — the AI client summary, which portability does not cover). |
-| Erasure (art. 17) | `POST /support/delete-account`. Deletes the account and every row above that names it, plus the attachments on its tickets, in a single transaction. |
+| Erasure (art. 17) | `POST /support/delete-account`. Deletes the account and every row above that names it, plus the files of `ticket-attachments` that it uploaded or received and that no other message uses, in a single transaction. |
 
 ### Uninstall
 
@@ -953,9 +978,9 @@ npx support-uninstall --confirm --keep-data   # only removes the payload-prefere
 ```
 
 The script deletes rows, not tables: run `payload migrate:create` after it and apply the migration
-to drop the now-unused tables. It never touches your `media` collection — attachments uploaded
-through the support desk are indistinguishable from your other uploads once the messages are gone,
-so it lists them as a manual decision instead of guessing.
+to drop the now-unused tables. It deletes the rows of `ticket-attachments` and their files, and
+never touches your `media` collection — older attachments and pasted images there are
+indistinguishable from your other uploads, so it lists them as a manual decision instead of guessing.
 
 ## Troubleshooting
 
@@ -1036,6 +1061,31 @@ If the count is not `0`, back up the database, then run:
 ```sql
 UPDATE support_clients SET two_factor_expiry = NULL WHERE two_factor_expiry = '';
 ```
+
+#### Attachments move to a private collection
+
+Attachments move to a private collection, `ticket-attachments`. Nothing to do about the schema if
+you already set `collectionSlugs.media` to a collection of your own (see [Attachments](#attachments)
+for what it now needs).
+
+1. **Back up the database and the media folder.**
+2. Generate and run a migration (`payload migrate:create`, then `payload migrate`). In development
+   with `push` on SQLite, the first restarts may stop with `index … already exists`: restart until
+   it boots, rows are kept.
+3. Add the folder `private/ticket-attachments` to your persistent storage and your `.gitignore`.
+4. Update your copy of the portal (`TicketReplyForm.tsx`, the new-ticket and ticket pages, and the
+   new `attachmentUpload.ts`). Code of yours that sends `attachments: [{ file }]` as a portal
+   account is now refused: upload to `ticket-attachments` and send `[{ uploads: [id] }]`. Code that
+   reads `attachments[].file` must read `uploads` too.
+5. Copy the existing attachments. Dry run first; nothing is ever deleted:
+
+```bash
+npx payload run node_modules/@consilioweb/payload-support/scripts/copy-attachments.mjs
+npx payload run node_modules/@consilioweb/payload-support/scripts/copy-attachments.mjs -- --apply
+```
+
+The old files and references stay in `media`. Files kept on remote storage are not read by this
+script: they are reported as failed.
 
 ### 5.x → 6.0
 

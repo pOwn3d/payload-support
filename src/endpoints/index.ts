@@ -63,6 +63,7 @@ import { createTicketFeedbackEndpoint } from './ticket-feedback'
 import { createTransferTicketEndpoint } from './transfer-ticket'
 import { createInviteCollaboratorEndpoint } from './invite-collaborator'
 import { createMcpEndpoint } from './mcp'
+import { createAttachmentTargetEndpoint } from './attachment-target'
 
 // Re-export all individual endpoint creators
 export { createAiEndpoint } from './ai'
@@ -149,6 +150,7 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
     createAuth2faEndpoint(slugs, rateLimitStore),
     createOAuthGoogleEndpoint(slugs, options?.oauth),
     createDeleteAccountEndpoint(slugs),
+    createAttachmentTargetEndpoint(slugs),
     createMergeClientsEndpoint(slugs),
     createImportConversationEndpoint(slugs, rateLimitStore),
     createPurgeLogsEndpoint(slugs),

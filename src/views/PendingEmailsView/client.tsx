@@ -21,7 +21,10 @@ interface PendingEmail {
   body: string
   bodyHtml?: string
   client?: { id: number; firstName?: string; lastName?: string; email?: string; company?: string } | number
-  attachments?: Array<{ file: { id: number; filename?: string } | number }>
+  attachments?: Array<{
+    uploads?: Array<{ id: number; filename?: string } | number>
+    file?: { id: number; filename?: string } | number
+  }>
   status: 'pending' | 'processed' | 'ignored'
   processedAction?: 'ticket_created' | 'message_added' | 'ignored'
   processedTicket?: { id: number; ticketNumber?: string } | number

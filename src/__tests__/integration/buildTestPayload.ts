@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { buildConfig, getPayload, type Payload, type CollectionConfig, type Plugin, type SanitizedConfig } from 'payload'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
@@ -15,7 +18,7 @@ import type { SupportPluginConfig } from '../../types'
  */
 
 // Minimal host collections the plugin relies on.
-const Users: CollectionConfig = {
+export const Users: CollectionConfig = {
   slug: 'users',
   auth: true,
   fields: [{ name: 'name', type: 'text' }],
@@ -48,6 +51,8 @@ export function buildTestPayload(
       collections,
       plugins: [
         supportPlugin({
+          // A fresh folder: Payload probes taken names one by one.
+          attachments: { staticDir: mkdtempSync(join(tmpdir(), 'payload-support-test-')) },
           ...overrides,
           features: { chat: false, pendingEmails: false, ...overrides.features },
           skipViews: true,

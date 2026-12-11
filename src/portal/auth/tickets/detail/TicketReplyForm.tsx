@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 // RichTextEditor must be provided by the host application
 // import { RichTextEditor } from '@/components/RichTextEditor'
 import { useTypingSignal } from './TypingIndicator'
+import { uploadAttachments } from '../../../attachmentUpload'
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5 MB
 const MAX_FILE_SIZE_LABEL = '5 Mo'
@@ -90,24 +91,12 @@ export function TicketReplyForm({ ticketId }: { ticketId: number | string }) {
 
     try {
       // Upload files first if any
-      const uploadedMediaIds: number[] = []
-      for (const file of files) {
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('_payload', JSON.stringify({ alt: file.name }))
-
-        const uploadRes = await fetch('/api/media', {
-          method: 'POST',
-          credentials: 'include',
-          body: formData,
-        })
-
-        if (uploadRes.ok) {
-          const uploadData = await uploadRes.json()
-          if (uploadData.doc?.id) {
-            uploadedMediaIds.push(uploadData.doc.id)
-          }
-        }
+      let uploaded
+      try {
+        uploaded = await uploadAttachments(files)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erreur lors de l\'envoi.')
+        return
       }
 
       // Create message with attachments via Payload REST API
@@ -119,8 +108,8 @@ export function TicketReplyForm({ ticketId }: { ticketId: number | string }) {
         authorType: 'client',
       }
 
-      if (uploadedMediaIds.length > 0) {
-        messageData.attachments = uploadedMediaIds.map((id) => ({ file: id }))
+      if (uploaded.length > 0) {
+        messageData.attachments = uploaded
       }
 
       const res = await fetch('/api/ticket-messages', {

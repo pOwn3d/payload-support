@@ -236,6 +236,22 @@ export interface SupportPluginConfig {
     mcpKeys?: string
     mcpAuditLogs?: string
     replyDrafts?: string
+    /**
+     * Collection attachments are uploaded to, when you bring your own. It needs
+     * a `client` relationship to the portal accounts, set by your server.
+     * Leave unset to use the plugin's private `ticket-attachments` collection.
+     */
+    media?: string
+    /** Slug of the plugin's attachment collection (default: 'ticket-attachments') */
+    attachments?: string
+  }
+
+  /** Settings of the plugin's own attachment collection. */
+  attachments?: {
+    /** Folder of the files, outside `public/` (default: 'private/ticket-attachments') */
+    staticDir?: string
+    /** Accepted types. SVG and HTML are left out on purpose. */
+    mimeTypes?: string[]
   }
 
   /** Admin notification collection slug (default: 'admin-notifications') */
@@ -274,7 +290,7 @@ export interface MessageData {
   bodyHtml?: string
   authorType: 'admin' | 'client' | 'email'
   isInternal?: boolean
-  attachments?: Array<{ file: number | string }>
+  attachments?: Array<{ uploads?: Array<number | string>; file?: number | string }>
   createdAt: string
 }
 
