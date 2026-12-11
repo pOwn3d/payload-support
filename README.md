@@ -369,7 +369,8 @@ curl -X POST https://your-app/api/support/process-digests -H "x-cron-secret: $CR
 (`ticket_created`, `ticket_updated` or `ticket_status_changed`), a match mode (`all` / `any`), a list
 of conditions (field, `equals` / `not_equals` / `contains`, value) and a list of actions
 (`set_status`, `set_priority`, `set_category`, `assign`, `add_tag`). For example: trigger
-`ticket_created`, condition `category equals bug`, action `set_priority = urgent`.
+`ticket_created`, condition `category equals bug`, action `set_priority = urgent`. The value of
+`assign` is the integer id of the agent.
 
 ## Database and updates
 
@@ -953,9 +954,17 @@ declare it.
 
 ## FAQ
 
-**Which databases are supported?** — built and tested on SQLite (`@payloadcms/db-sqlite`) with a
-sequential seed and `busyTimeout`. It works with any Payload adapter, but the indexes and queries
-were validated on SQLite.
+**Which databases are supported?** — SQLite (`@payloadcms/db-sqlite`) and Postgres
+(`@payloadcms/db-postgres`), with the default integer ids. MongoDB and UUID ids are not supported.
+On SQLite, seed sequentially and set `busyTimeout`. SQLite transactions (`transactionOptions`) are
+not recommended in production: requests that write at the same time can be refused (`SQLITE_BUSY`)
+or lose a write without an error.
+
+On a transactional database, an operation whose transaction gets rolled back by a failing nested
+write returns an error. Two limits: in a bulk update or delete, a document still being written at
+that moment (a slow hook of yours, for instance) can be saved outside the transaction, so check the
+records after such an error; and the Payload SQL adapters do not report a failed `COMMIT`, so the
+request then succeeds, and its emails go out, although nothing was stored.
 
 **Do I need an external AI service?** — no. The AI features are optional, and `provider: 'ollama'`
 points the SDK at the `OLLAMA_API_URL` you choose, so no ticket content has to leave your

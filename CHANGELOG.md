@@ -4,6 +4,49 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Transactional databases** (Postgres, or SQLite with `transactionOptions`): the hooks now write
+  inside the transaction of the request. Before, a new ticket could be missing from the database
+  although its id was returned, and an agent reply or a resolution could hang.
+- Simultaneous ticket creations no longer fail with "Value must be unique" on Postgres.
+- Simultaneous replies or time entries on one ticket no longer deadlock on Postgres.
+- When a transaction is rolled back by a failing hook, the request now returns an error (bulk
+  updates and deletes included), the remaining hooks do not run, and the emails, webhooks, SMS and
+  notifications of the plugin are dropped. See the limits in the FAQ.
+- On a transactional database: the invitation of a client created by an agent carries a working
+  password link; deleting tickets under team scoping and rating tickets no longer hang under load;
+  the low-rating alert is kept; deleting two time entries at once leaves the right total.
+- The `assign` action of automation rules now assigns the ticket: the agent id was written as text
+  and refused, so the assignment was lost. Rules already in place start applying when you upgrade.
+- Deleting a ticket with logged time, or erasing the account of its client, no longer fails because
+  the ticket is updated on the way: with an automation rule reacting to ticket updates, on a tagged
+  ticket, or on linked tickets deleted together.
+- An automation rule action with a value the ticket cannot hold is ignored and logged. For `assign`,
+  that is anything but the id of an existing user written as a plain integer (no spaces, leading
+  zero or decimals).
+
+### Changed
+
+- Deleting a ticket no longer updates it first: its time entries are removed and only the stored
+  total is rewritten. Update hooks (yours included), automation rules and their emails no longer run
+  on a ticket being deleted.
+- The ticket counter is created at startup if it is missing.
+- Background tasks started by ticket and message hooks (webhooks, AI generation, push
+  notifications, the agent reply email) start after the commit. On a transactional database, so do
+  the other emails, the admin notifications and the `sms` and `threadCleanup` adapters; without
+  transactions those are awaited as before.
+- The FAQ lists SQLite and Postgres with integer ids as the supported databases.
+
+### Known issues
+
+- Deleting several time entries of one tagged ticket at once, from their list, duplicates its tags,
+  as in earlier versions; the ticket then refuses further edits. On a transactional database with an
+  automation rule on ticket updates, that deletion is refused and nothing is removed. Delete such
+  entries one at a time.
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three

@@ -1,6 +1,7 @@
 import type { PayloadRequest, Where } from 'payload'
 import type { CollectionSlugs } from './slugs'
 import { dbCount } from './db'
+import { serverReq } from './transaction'
 
 /** Team scoping is opt-in — off by default so existing installs are unaffected. */
 export function isTeamScopingEnabled(): boolean {
@@ -192,6 +193,8 @@ export async function agentCanSeeTicket(req: ScopeReq, slugs: CollectionSlugs, t
   const found = await dbCount(req.payload, slugs.tickets, {
     where: { and: [{ id: { equals: ticketId } }, scope] },
     overrideAccess: true,
+    // Inside the transaction of a delete: a second connection could not be had.
+    req: req.transactionID ? serverReq(req as PayloadRequest) : undefined,
   })
   return found.totalDocs > 0
 }

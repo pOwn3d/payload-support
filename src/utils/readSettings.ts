@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 import { dbFind } from './db'
 import {
   DEFAULT_TICKETING_FEATURES,
@@ -142,6 +142,7 @@ export function mergeSupportSettings(
 export async function readSupportSettingsState(
   payload: Payload,
   staffSlug?: string,
+  req?: PayloadRequest,
 ): Promise<SupportSettingsState> {
   const staff = resolveStaffPrefSlug(payload, staffSlug)
   const cached = settingsCache.get(staff)
@@ -162,6 +163,7 @@ export async function readSupportSettingsState(
       // Sorting makes "last write wins" deterministic instead of arbitrary.
       sort: '-updatedAt',
       limit: 1, depth: 0, overrideAccess: true,
+      req,
     })
     if (prefs.docs.length > 0) {
       const stored = prefs.docs[0].value as Partial<SupportSettings>
@@ -172,12 +174,12 @@ export async function readSupportSettingsState(
       // Honour it until the first save writes `features` — after that the
       // legacy row is ignored, and both write paths land in `features`.
       if (!featuresConfigured) {
-        settings.features.roundRobin = await readLegacyRoundRobin(payload, staff)
+        settings.features.roundRobin = await readLegacyRoundRobin(payload, staff, req)
       }
 
       value = { settings, featuresConfigured }
     } else {
-      await warnOnForeignSettingsRow(payload, staff)
+      await warnOnForeignSettingsRow(payload, staff, req)
     }
   } catch { /* fallback to defaults */ }
   if (settingsCache.size >= SETTINGS_CACHE_MAX && !settingsCache.has(staff)) settingsCache.clear()
@@ -197,12 +199,12 @@ export async function readSupportSettingsState(
  * added to defeat, and the operator should hear about it. Once per cache window
  * at most (the extra query only runs when nothing was found).
  */
-async function warnOnForeignSettingsRow(payload: Payload, staff: string): Promise<void> {
+async function warnOnForeignSettingsRow(payload: Payload, staff: string, req?: PayloadRequest): Promise<void> {
   if (warnedForeignSettingsRow.has(staff)) return
   try {
     const any = await dbFind(payload, 'payload-preferences', {
       where: { key: { equals: PREF_KEY } },
-      limit: 1, depth: 0, overrideAccess: true,
+      limit: 1, depth: 0, overrideAccess: true, req,
     })
     if (any.docs.length === 0) return // fresh install — nothing to report
     if (warnedForeignSettingsRow.size >= SETTINGS_CACHE_MAX) warnedForeignSettingsRow.clear()
@@ -218,18 +220,20 @@ async function warnOnForeignSettingsRow(payload: Payload, staff: string): Promis
   }
 }
 
+/** Hooks pass `req` (see `serverReq`) to read inside their transaction. */
 export async function readSupportSettings(
   payload: Payload,
   staffSlug?: string,
+  req?: PayloadRequest,
 ): Promise<SupportSettings> {
-  return (await readSupportSettingsState(payload, staffSlug)).settings
+  return (await readSupportSettingsState(payload, staffSlug, req)).settings
 }
 
-async function readLegacyRoundRobin(payload: Payload, staff: string): Promise<boolean> {
+async function readLegacyRoundRobin(payload: Payload, staff: string, req?: PayloadRequest): Promise<boolean> {
   try {
     const prefs = await dbFind(payload, 'payload-preferences', {
       where: { key: { equals: LEGACY_ROUND_ROBIN_KEY }, 'user.relationTo': { equals: staff } },
-      limit: 1, depth: 0, overrideAccess: true,
+      limit: 1, depth: 0, overrideAccess: true, req,
     })
     if (prefs.docs.length > 0) {
       return (prefs.docs[0].value as { enabled?: boolean })?.enabled === true

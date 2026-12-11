@@ -2,6 +2,9 @@ import { buildConfig, getPayload, type Payload, type CollectionConfig, type Sani
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import sharp from 'sharp'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { supportPlugin } from '../../plugin'
 import type { SupportPluginConfig } from '../../types'
 
@@ -27,18 +30,50 @@ const Media: CollectionConfig = {
   fields: [{ name: 'alt', type: 'text' }],
 }
 
+// The notification collection a host provides; the plugin only writes to it.
+const AdminNotifications: CollectionConfig = {
+  slug: 'admin-notifications',
+  fields: ['title', 'message', 'type', 'link', 'recipient', 'read'].map((name) => ({ name, type: 'text' as const })),
+}
+
 let cached: Promise<Payload> | null = null
 
+/**
+ * Set to a THROWAWAY local database to run the transaction and numbering tests
+ * against Postgres. Each test file gets its own schema.
+ */
+const POSTGRES_URL = process.env.SUPPORT_TEST_POSTGRES_URL
+
+/** `transactional` left out keeps the default of the adapter: off on SQLite, on for Postgres. */
+async function testDatabase(transactional?: boolean) {
+  if (POSTGRES_URL) {
+    const { postgresAdapter } = await import('@payloadcms/db-postgres')
+    return postgresAdapter({
+      pool: { connectionString: POSTGRES_URL },
+      schemaName: `t_${process.pid}_${Date.now()}`,
+      ...(transactional === false ? { transactionOptions: false as const } : {}),
+    })
+  }
+  if (!transactional) return sqliteAdapter({ client: { url: ':memory:' } })
+  // SQLite transactions are off by default. A file is required: every libsql
+  // transaction on `:memory:` would see its own empty database.
+  const file = join(mkdtempSync(join(tmpdir(), 'payload-support-')), 'test.db')
+  return sqliteAdapter({ client: { url: `file:${file}` }, transactionOptions: {} })
+}
+
 /** `overrides` only applies to the first call of a test file (one instance per worker). */
-export function buildTestPayload(overrides: SupportPluginConfig = {}): Promise<Payload> {
+export function buildTestPayload(
+  overrides: SupportPluginConfig = {},
+  { transactional, notifications = false }: { transactional?: boolean; notifications?: boolean } = {},
+): Promise<Payload> {
   if (cached) return cached
   process.env.PAYLOAD_SECRET = process.env.PAYLOAD_SECRET || 'test-secret-payload-support-integration'
   cached = (async () => {
     const config: SanitizedConfig = await buildConfig({
       secret: process.env.PAYLOAD_SECRET as string,
-      db: sqliteAdapter({ client: { url: ':memory:' } }),
+      db: await testDatabase(transactional),
       editor: lexicalEditor(),
-      collections: [Users, Media],
+      collections: [Users, Media, ...(notifications ? [AdminNotifications] : [])],
       plugins: [
         supportPlugin({
           ...overrides,

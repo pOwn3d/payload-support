@@ -36,6 +36,7 @@ import {
 import { PayloadRateLimitStore } from './utils/rateLimiter'
 import { DEFAULT_RETENTION, PURGE_LOGS_TASK_SLUG, runScheduledPurge } from './utils/retention'
 import { SUPPORT_STAFF_SLUG_CONFIG_KEY } from './utils/readSettings'
+import { ensureTicketCounter } from './utils/ticketCounter'
 
 function viewConfig(component: string, path: string): AdminViewConfig {
   return { Component: component, path: path as `/${string}` }
@@ -230,6 +231,17 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     return {
       ...incomingConfig,
       jobs,
+      onInit: async (payload) => {
+        await incomingConfig.onInit?.(payload)
+        if (!payload.collections[slugs.counters as never]) return
+        // Seeded here, outside any transaction, so simultaneous first tickets
+        // do not all try to create the counter.
+        try {
+          await ensureTicketCounter(payload, slugs)
+        } catch (err) {
+          payload.logger.warn(`[support] Could not seed the ticket counter: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      },
       // Publish the resolved staff collection so the server-side readers share
       // ONE source of truth with the writers. `requireAdmin` compares against
       // `slugs.users`; the `payload-preferences` reads used to scope themselves

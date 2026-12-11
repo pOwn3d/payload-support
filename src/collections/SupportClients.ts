@@ -4,6 +4,7 @@ import type { CollectionSlugs } from '../utils/slugs'
 import type { SupportCapabilities } from '../types'
 import { escapeHtml, emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
+import { onceCommitted, rollbackHooks } from '../utils/transaction'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -14,6 +15,8 @@ function createSendInvitationOnCreate(slugs: CollectionSlugs): CollectionAfterCh
     // Only when an admin creates the client (not self-registration)
     if (req.user?.collection !== slugs.users) return doc
 
+    // After the commit: the reset token cannot be stored on an uncommitted row.
+    await onceCommitted(req, async () => {
     try {
       const { payload } = req
       const settings = await readSupportSettings(payload)
@@ -52,6 +55,7 @@ function createSendInvitationOnCreate(slugs: CollectionSlugs): CollectionAfterCh
     } catch (err) {
       console.error('[support-clients] Failed to send invitation email:', err)
     }
+    })
 
     return doc
   }
@@ -427,6 +431,7 @@ export function createSupportClientsCollection(
       ] : []),
     ],
     hooks: {
+      ...rollbackHooks,
       beforeLogin: [createEnforce2FA(slugs)],
       afterChange: [createSendInvitationOnCreate(slugs)],
     },

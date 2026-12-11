@@ -7,7 +7,7 @@ import type {
   Field,
   Where,
 } from 'payload'
-import { Forbidden } from 'payload'
+import { APIError, Forbidden } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import type { SupportCapabilities } from '../types'
 import { escapeHtml, emailWrapper, emailParagraph, emailButton } from '../utils/emailTemplate'
@@ -19,7 +19,10 @@ import { createAssignSlaDeadlines, createCheckSlaOnResolve, createPauseSlaOnHold
 import { createApplyAutomationRules } from '../hooks/automationRules'
 import { agentCanSeeTicket, agentTicketWhere } from '../utils/teamAccess'
 import { generateTicketSynthesis } from '../utils/generateTicketSynthesis'
-import { dbFind, dbCreate, dbDelete } from '../utils/db'
+import { dbFind, dbDelete } from '../utils/db'
+import { deleteTimeOfDeletedTicket } from './TimeEntries'
+import { afterTransaction, assertTransactionAlive, onceCommitted, rollbackHooks, serverReq, stopOnRollback } from '../utils/transaction'
+import { ensureTicketCounter, takeTicketNumber } from '../utils/ticketCounter'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -46,49 +49,13 @@ function createAssignTicketNumber(
 ): CollectionBeforeChangeHook {
   return async ({ data, operation, req }) => {
     if (operation === 'create') {
-      const value = await withTicketNumberLock(slugs.tickets, async () => {
-        const counterResult = await req.payload.find({
-          collection: slugs.counters as any,
-          where: { key: { equals: slugs.tickets } },
-          limit: 1,
-          depth: 0,
-          overrideAccess: true,
-          req,
-        })
-        const counter = counterResult.docs[0] as { id: number | string; nextValue: number } | undefined
-        if (counter) {
-          const allocated = Number(counter.nextValue)
-          await req.payload.update({
-            collection: slugs.counters as any,
-            id: counter.id,
-            data: { nextValue: allocated + 1 },
-            overrideAccess: true,
-            req,
-          })
-          return allocated
-        }
-
-        const tickets = await req.payload.find({
-          collection: slugs.tickets as any,
-          limit: 0,
-          depth: 0,
-          overrideAccess: true,
-          select: { ticketNumber: true },
-          req,
-        })
-        const highest = tickets.docs.reduce((max, ticket) => {
-          const match = String((ticket as { ticketNumber?: string }).ticketNumber || '').match(/(\d+)$/)
-          return match ? Math.max(max, Number(match[1])) : max
-        }, 0)
-        const allocated = highest + 1
-        await req.payload.create({
-          collection: slugs.counters as any,
-          data: { key: slugs.tickets, nextValue: allocated + 1 },
-          overrideAccess: true,
-          req,
-        })
-        return allocated
-      })
+      let value = await takeTicketNumber(req, slugs)
+      if (value === null) {
+        // Normally seeded at startup. The lock keeps one process from creating it twice.
+        await withTicketNumberLock(slugs.tickets, () => ensureTicketCounter(req.payload, slugs, req))
+        value = await takeTicketNumber(req, slugs)
+      }
+      if (value === null) throw new APIError('Ticket numbering counter is unavailable.', 500)
       data.ticketNumber = `${options?.prefix ?? 'TK-'}${String(value).padStart(options?.padding ?? 4, '0')}`
     }
     return data
@@ -175,7 +142,7 @@ function createAutoAssignAdmin(slugs: CollectionSlugs): CollectionBeforeChangeHo
       try {
         // Single source of truth: the `features` block of the support settings,
         // which also falls back to the legacy `support-round-robin` row.
-        const settings = await readSupportSettings(payload)
+        const settings = await readSupportSettings(payload, undefined, serverReq(req))
         roundRobinEnabled = settings.features.roundRobin === true
       } catch (err) { console.warn('[support] Failed to read round-robin preferences:', err) }
 
@@ -184,6 +151,7 @@ function createAutoAssignAdmin(slugs: CollectionSlugs): CollectionBeforeChangeHo
         limit: 100,
         depth: 0,
         overrideAccess: true,
+        req: serverReq(req),
       })
       if (admins.docs.length === 0) return data
 
@@ -194,6 +162,7 @@ function createAutoAssignAdmin(slugs: CollectionSlugs): CollectionBeforeChangeHo
               collection: slugs.tickets,
               where: { assignedTo: { equals: admin.id }, status: { in: ['open', 'waiting_client'] } },
               overrideAccess: true,
+              req: serverReq(req),
             })
             return { id: admin.id, count: result.totalDocs }
           }),
@@ -218,6 +187,7 @@ function createTrackSLA(slugs: CollectionSlugs): CollectionAfterChangeHook {
         id: doc.id,
         data: { resolvedAt: new Date().toISOString() },
         overrideAccess: true,
+        req: serverReq(req),
       })
     }
     return doc
@@ -241,6 +211,7 @@ function createTrackAiSummaryOnResolve(
           id: doc.id,
           data: { aiSummary: null, aiSummaryGeneratedAt: null, aiSummaryStatus: null },
           overrideAccess: true,
+          req: serverReq(req),
         })
       } catch (err) {
         console.error('[support] Failed to clear ai summary on reopen:', err)
@@ -251,8 +222,8 @@ function createTrackAiSummaryOnResolve(
     // Just resolved: trigger generation if not already cached.
     // Fire-and-forget so the admin UI doesn't block on the LLM call.
     if (!wasResolved && isResolved && !doc.aiSummary) {
-      // setImmediate keeps the response snappy; failures are logged inside the util.
-      setImmediate(() => {
+      // Detached to keep the response snappy; failures are logged inside the util.
+      afterTransaction(req, () => {
         const operation = generator
           ? generator.generate(req.payload, doc.id)
           : generateTicketSynthesis({ payload: req.payload, slugs, ticketId: doc.id })
@@ -285,7 +256,7 @@ function createGenerateTitleOnCreate(
 ): CollectionAfterChangeHook {
   return ({ doc, operation, req }) => {
     if (operation === 'create' && doc?.id && !doc.displayTitle) {
-      setImmediate(() => {
+      afterTransaction(req, () => {
         generator.generate(req.payload, doc.id)
           .catch((err) => console.error('[support] Background title generation failed:', err))
       })
@@ -330,8 +301,10 @@ function createLogTicketActivity(slugs: CollectionSlugs): CollectionAfterChangeH
             actorEmail: req.user?.email || 'system',
           },
           overrideAccess: true,
+          req: serverReq(req),
         })
       } catch (err) {
+        await assertTransactionAlive(req)
         console.error('[support] Failed to log activity:', err)
       }
     }
@@ -348,19 +321,19 @@ function createNotifyOnAssignment(slugs: CollectionSlugs): CollectionAfterChange
     try {
       const assignee = typeof doc.assignedTo === 'object' && doc.assignedTo?.email
         ? doc.assignedTo
-        : await req.payload.findByID({ collection: slugs.users, id: newAssigned, depth: 0, overrideAccess: true })
+        : await req.payload.findByID({ collection: slugs.users, id: newAssigned, depth: 0, overrideAccess: true, req: serverReq(req) })
       if (!assignee?.email) return doc
-      const settings = await readSupportSettings(req.payload)
+      const settings = await readSupportSettings(req.payload, undefined, serverReq(req))
       const ticketNumber = doc.ticketNumber || 'TK-????'
       const subject = doc.subject || 'Support'
       const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
       const replyTo = settings.email.replyToAddress || process.env.SUPPORT_EMAIL || ''
-      await req.payload.sendEmail({
+      await onceCommitted(req, () => req.payload.sendEmail({
         to: assignee.email,
         ...(replyTo ? { replyTo } : {}),
         subject: `Ticket assigne : [${ticketNumber}] ${subject}`,
         html: `<p>Le ticket <strong>${escapeHtml(ticketNumber)}</strong> — <em>${escapeHtml(subject)}</em> — vous a ete assigne.</p><p><a href="${baseUrl}/admin/collections/${slugs.tickets}/${doc.id}">Ouvrir le ticket</a></p>`,
-      })
+      }))
     } catch (err) {
       console.error('[support] Failed to notify on assignment:', err)
     }
@@ -380,6 +353,7 @@ function createNotifyClientOnResolve(slugs: CollectionSlugs): CollectionAfterCha
         id: clientId,
         depth: 0,
         overrideAccess: true,
+        req: serverReq(req),
       }) : null)
       // Respect client notification preferences: the dedicated `notifyResolution`
       // toggle, and the legacy global `notifyOnStatusChange`. Strict `=== false`
@@ -391,13 +365,13 @@ function createNotifyClientOnResolve(slugs: CollectionSlugs): CollectionAfterCha
       // this resolution should be queued and folded into a daily/weekly digest
       // instead of sending now. Out of scope here — sent immediately for all.
 
-      const settings = await readSupportSettings(req.payload)
+      const settings = await readSupportSettings(req.payload, undefined, serverReq(req))
       const ticketNumber = doc.ticketNumber || 'TK-????'
       const subject = doc.subject || 'Support'
       const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
       const replyTo = settings.email.replyToAddress || process.env.SUPPORT_EMAIL || ''
       const ticketUrl = `${baseUrl}/support/tickets/${doc.id}`
-      await req.payload.sendEmail({
+      await onceCommitted(req, () => req.payload.sendEmail({
         to: clientData.email,
         ...(replyTo ? { replyTo } : {}),
         subject: `[${ticketNumber}] Ticket resolu`,
@@ -410,7 +384,7 @@ function createNotifyClientOnResolve(slugs: CollectionSlugs): CollectionAfterCha
           kind: 'system',
           preheader: `Votre ticket ${ticketNumber} a ete resolu.`,
         }),
-      })
+      }))
     } catch (err) {
       console.error('[support] Failed to notify client on resolve:', err)
     }
@@ -426,12 +400,14 @@ function createNotifyAdminOnNewTicket(slugs: CollectionSlugs, notificationSlug: 
       const ticketNumber = doc.ticketNumber || 'TK-????'
       const subject = doc.subject || 'Support'
 
-      await createAdminNotification(req.payload, {
+      // After the transaction, not inside it: it only carries a link, and a
+      // host collection that rejects it must not roll the ticket back.
+      await onceCommitted(req, () => createAdminNotification(req.payload, {
         title: `Nouveau ticket : ${ticketNumber}`,
         message: `${ticketNumber} — ${subject}`,
         type: 'new_ticket',
         link: `/admin/collections/${slugs.tickets}/${doc.id}`,
-      }, notificationSlug)
+      }, notificationSlug))
     } catch (err) {
       console.error('[support] Failed to create admin notification on new ticket:', err)
     }
@@ -456,7 +432,7 @@ function createDispatchWebhookOnTicket(slugs: CollectionSlugs): CollectionAfterC
     const { payload } = req
 
     if (operation === 'create') {
-      dispatchWebhook(
+      afterTransaction(req, () => dispatchWebhook(
         {
           ticketId: doc.id,
           id: doc.id,
@@ -469,13 +445,13 @@ function createDispatchWebhookOnTicket(slugs: CollectionSlugs): CollectionAfterC
         'ticket_created',
         payload,
         slugs,
-      )
+      ))
       return doc
     }
 
     if (operation === 'update' && previousDoc) {
       if (previousDoc.status !== doc.status && doc.status === 'resolved') {
-        dispatchWebhook(
+        afterTransaction(req, () => dispatchWebhook(
           {
             ticketId: doc.id,
             id: doc.id,
@@ -486,24 +462,24 @@ function createDispatchWebhookOnTicket(slugs: CollectionSlugs): CollectionAfterC
           'ticket_resolved',
           payload,
           slugs,
-        )
+        ))
 
         // Invalidate client summary cache so it refreshes on next view
         const clientId = typeof doc.client === 'object' ? doc.client?.id : doc.client
         if (clientId) {
-          payload.update({
+          afterTransaction(req, () => payload.update({
             collection: 'client-summaries',
             where: { client: { equals: clientId } },
             data: { generatedAt: new Date(0).toISOString() }, // Force cache expiry
             overrideAccess: true,
-          }).catch(() => { /* silent — collection might not exist yet */ })
+          }).catch(() => { /* silent — collection might not exist yet */ }))
         }
       }
 
       const oldAssigned = typeof previousDoc.assignedTo === 'object' ? previousDoc.assignedTo?.id : previousDoc.assignedTo
       const newAssigned = typeof doc.assignedTo === 'object' ? doc.assignedTo?.id : doc.assignedTo
       if (newAssigned && oldAssigned !== newAssigned) {
-        dispatchWebhook(
+        afterTransaction(req, () => dispatchWebhook(
           {
             ticketId: doc.id,
             id: doc.id,
@@ -514,7 +490,7 @@ function createDispatchWebhookOnTicket(slugs: CollectionSlugs): CollectionAfterC
           'ticket_assigned',
           payload,
           slugs,
-        )
+        ))
       }
     }
 
@@ -537,6 +513,12 @@ function createCascadeDelete(slugs: CollectionSlugs): CollectionBeforeDeleteHook
       // fails silently (Payload collects per-document errors instead of
       // throwing) and the children survive the parent.
       if (!req.payload.collections?.[slug as never]) continue
+      // Another document of a bulk delete may have lost the transaction meanwhile.
+      await assertTransactionAlive(req)
+      if (slug === slugs.timeEntries) {
+        await deleteTimeOfDeletedTicket(req, slugs, id)
+        continue
+      }
       await dbDelete(req.payload, slug, {
         where: { ticket: { equals: id } },
         overrideAccess: true,
@@ -942,15 +924,16 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
     ],
     hooks: {
       beforeValidate: [createRestrictClientCreate(slugs)],
-      beforeChange: [
+      ...rollbackHooks,
+      beforeChange: stopOnRollback([
         createAssignTicketNumber(slugs, options?.ticketNumber),
         createAssignClientOnCreate(slugs),
         createAutoAssignAdmin(slugs),
         autoPaidAt,
         createTrackWaitingSince(),
         createRestrictClientUpdates(slugs),
-      ],
-      afterChange: [
+      ]),
+      afterChange: stopOnRollback([
         createTrackSLA(slugs),
         createTrackAiSummaryOnResolve(slugs, capabilities?.aiSummaries),
         ...(capabilities?.aiTitles ? [createGenerateTitleOnCreate(capabilities.aiTitles)] : []),
@@ -964,8 +947,8 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
         createNotifyAdminOnNewTicket(slugs, notificationSlug),
         createDispatchWebhookOnTicket(slugs),
         createApplyAutomationRules(slugs),
-      ],
-      beforeDelete: [createCascadeDelete(slugs)],
+      ]),
+      beforeDelete: stopOnRollback([createCascadeDelete(slugs)]),
     },
     access: {
       create: ({ req }) => {
@@ -989,6 +972,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
               limit: 1000,
               depth: 0,
               overrideAccess: true,
+              req: serverReq(req),
             })
             collabTicketIds = rows.docs
               .map((r: any) => (typeof r.ticket === 'object' ? r.ticket?.id : r.ticket))

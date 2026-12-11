@@ -13,6 +13,7 @@ import { queueClientNotification } from '../utils/notificationQueue'
 import { sendPushToUser } from '../utils/push'
 import { dbFind, dbCreate, dbFindByID } from '../utils/db'
 import { agentLinkedWhere } from '../utils/teamAccess'
+import { afterTransaction, lockTicketRow, onceCommitted, rollbackHooks, serverReq, stopOnRollback } from '../utils/transaction'
 
 /**
  * Cross-tenant write guard for support-clients.
@@ -41,10 +42,17 @@ function createRestrictClientTicketTarget(slugs: CollectionSlugs): CollectionBef
     // 'write' scope: a collaborator invited as `viewer` may READ the thread but
     // must not post into it — the invitation email promises exactly that, and a
     // message from a viewer would fan out the whole notification chain.
-    const accessible = await resolveAccessibleTicketIds(req.payload, slugs, req.user.id, 'write')
+    const accessible = await resolveAccessibleTicketIds(req.payload, slugs, req.user.id, 'write', serverReq(req))
     if (!accessible.some((id) => String(id) === String(targetId))) {
       throw new APIError('Ticket inaccessible.', 403)
     }
+    return data
+  }
+}
+
+function createLockTicket(slugs: CollectionSlugs): CollectionBeforeChangeHook {
+  return async ({ data, operation, req }) => {
+    if (operation === 'create') await lockTicketRow(req, slugs.tickets, data.ticket)
     return data
   }
 }
@@ -66,7 +74,7 @@ function createAutoUpdateStatus(slugs: CollectionSlugs): CollectionAfterChangeHo
     if (doc.scheduledAt && !doc.scheduledSent) return doc
     try {
       const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
-      const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 0, overrideAccess: true })
+      const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 0, overrideAccess: true, req: serverReq(req) })
       if (!ticket) return doc
       const updateData: Record<string, unknown> = {}
       if (!doc.isInternal) {
@@ -87,7 +95,7 @@ function createAutoUpdateStatus(slugs: CollectionSlugs): CollectionAfterChangeHo
           }
         }
       }
-      await req.payload.update({ collection: slugs.tickets, id: ticketId, data: updateData, overrideAccess: true })
+      await req.payload.update({ collection: slugs.tickets, id: ticketId, data: updateData, overrideAccess: true, req: serverReq(req) })
     } catch (err) {
       console.error('[support] Failed to auto-update ticket status:', err)
     }
@@ -102,7 +110,7 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
     if (doc.scheduledAt && !doc.scheduledSent) return doc
     try {
       const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
-      const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 1, overrideAccess: true })
+      const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 1, overrideAccess: true, req: serverReq(req) })
       if (!ticket) return doc
       const client = typeof ticket.client === 'object' ? ticket.client : null
       if (!client?.email) return doc
@@ -110,7 +118,7 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
       // Respect client notification preferences
       if (client.notifyOnReply === false) return doc
 
-      const settings = await readSupportSettings(req.payload)
+      const settings = await readSupportSettings(req.payload, undefined, serverReq(req))
       const ticketNumber = (ticket.ticketNumber as string) || 'TK-????'
       const subject = (ticket.subject as string) || 'Support'
       const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
@@ -141,13 +149,13 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
           title: `Nouvelle reponse — ${ticketNumber}`,
           message: replyPreview || `Reponse a votre ticket ${ticketNumber}`,
           ticket: ticketId,
-        })
+        }, serverReq(req))
         return doc
       }
 
-      // Fire-and-forget: don't block the reply mutation on the SMTP round-trip
-      // (200-500ms). The email + its emailSentAt bookkeeping run detached.
-      void (async () => {
+      // Detached: don't block the reply mutation on the SMTP round-trip
+      // (200-500ms), and send nothing for a reply that gets rolled back.
+      afterTransaction(req, async () => {
         try {
           await req.payload.sendEmail({
             to: client.email,
@@ -176,7 +184,7 @@ function createNotifyClient(slugs: CollectionSlugs): CollectionAfterChangeHook {
         } catch (err) {
           console.error('[support] Failed to notify client (async):', err)
         }
-      })()
+      })
     } catch (err) {
       console.error('[support] Failed to notify client:', err)
     }
@@ -189,9 +197,9 @@ function createTrackFirstResponse(slugs: CollectionSlugs): CollectionAfterChange
     if (operation !== 'create' || doc.authorType !== 'admin' || doc.isInternal) return doc
     try {
       const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
-      const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 0, overrideAccess: true })
+      const ticket = await req.payload.findByID({ collection: slugs.tickets, id: ticketId, depth: 0, overrideAccess: true, req: serverReq(req) })
       if (ticket && !ticket.firstResponseAt) {
-        await req.payload.update({ collection: slugs.tickets, id: ticketId, data: { firstResponseAt: new Date().toISOString() }, overrideAccess: true })
+        await req.payload.update({ collection: slugs.tickets, id: ticketId, data: { firstResponseAt: new Date().toISOString() }, overrideAccess: true, req: serverReq(req) })
       }
     } catch (err) {
       console.error('[support] Failed to track first response:', err)
@@ -214,6 +222,7 @@ function createSyncTicketReplyToChat(slugs: CollectionSlugs): CollectionAfterCha
         id: ticketId,
         depth: 0,
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       if (!ticket?.chatSession) return doc
@@ -234,6 +243,7 @@ function createSyncTicketReplyToChat(slugs: CollectionSlugs): CollectionAfterCha
           ticket: ticketId,
         },
         overrideAccess: true,
+        req: serverReq(req),
       })
     } catch (err) {
       console.error('[support] Failed to sync reply to chat:', err)
@@ -258,12 +268,13 @@ function createNotifyAdminOnClientMessage(slugs: CollectionSlugs, notificationSl
         id: ticketId,
         depth: 1,
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       if (!ticket) return doc
 
       const client = typeof ticket.client === 'object' ? ticket.client : null
-      const settings = await readSupportSettings(payload)
+      const settings = await readSupportSettings(payload, undefined, serverReq(req))
       const clientName = client?.firstName || 'Client'
       const clientEmail = client?.email || 'inconnu'
       const ticketNumber = ticket.ticketNumber || 'TK-????'
@@ -282,17 +293,18 @@ function createNotifyAdminOnClientMessage(slugs: CollectionSlugs, notificationSl
         collection: slugs.ticketMessages,
         where: { ticket: { equals: ticketId } },
         overrideAccess: true,
+        req: serverReq(req),
       })
       const isNewTicket = messageCount.totalDocs <= 1
 
       // Create admin notification for client replies (new tickets already handled by notifyAdminOnNewTicket)
       if (!isNewTicket) {
-        await createAdminNotification(payload, {
+        await onceCommitted(req, () => createAdminNotification(payload, {
           title: `Reponse client — ${ticketNumber}`,
           message: `${clientName} a repondu au ticket ${ticketNumber}`,
           type: 'client_message',
           link: `/admin/collections/${slugs.tickets}/${ticketId}`,
-        }, notificationSlug)
+        }, notificationSlug))
       }
 
       const preview = doc.body?.length > 500 ? doc.body.slice(0, 500) + '...' : doc.body
@@ -301,15 +313,15 @@ function createNotifyAdminOnClientMessage(slugs: CollectionSlugs, notificationSl
       // Browser push to the assigned agent (RUNTIME no-op without VAPID keys).
       const assignedId = assignedAdmin?.id ?? (ticket.assignedTo && typeof ticket.assignedTo !== 'object' ? ticket.assignedTo : undefined)
       if (assignedId) {
-        void sendPushToUser(payload, slugs, assignedId, {
+        afterTransaction(req, () => sendPushToUser(payload, slugs, assignedId, {
           title: headerTitle,
           body: `${clientName}: ${preview || subject}`,
           url: `/admin/collections/${slugs.tickets}/${ticketId}`,
-        }).catch(() => { /* best-effort */ })
+        }).catch(() => { /* best-effort */ }))
       }
 
       if (primaryEmail) {
-        await payload.sendEmail({
+        await onceCommitted(req, () => payload.sendEmail({
           // INTERNAL email (to the support team) — recipients are the contact
           // inbox + assigned agent. The cc here is internal→internal and stays
           // a cc on purpose. Do NOT confuse with the client reply email
@@ -324,7 +336,7 @@ function createNotifyAdminOnClientMessage(slugs: CollectionSlugs, notificationSl
             emailQuote(preview, isNewTicket ? '#1d2b4d' : '#17807c'),
             emailButton('Ouvrir dans l\'admin', adminUrl, 'dark'),
           ].join(''), { kind: 'system' }),
-        })
+        }))
       }
 
       console.log(`[support] Admin notified for ${ticketNumber} (${isNewTicket ? 'new' : 'reply'})`)
@@ -349,7 +361,7 @@ function createDispatchWebhookOnReply(slugs: CollectionSlugs): CollectionAfterCh
     if (doc.scheduledAt && !doc.scheduledSent) return doc
 
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
-    dispatchWebhook(
+    afterTransaction(req, () => dispatchWebhook(
       {
         ticketId,
         messageId: doc.id,
@@ -359,7 +371,7 @@ function createDispatchWebhookOnReply(slugs: CollectionSlugs): CollectionAfterCh
       'ticket_replied',
       req.payload,
       slugs,
-    )
+    ))
 
     return doc
   }
@@ -394,7 +406,7 @@ function createResolveMentions(slugs: CollectionSlugs): CollectionBeforeChangeHo
     const emails = Array.from(new Set([...body.matchAll(MENTION_RE)].map((m) => m[1].toLowerCase())))
     if (emails.length === 0) return data
     try {
-      const users = await dbFind(req.payload, slugs.users, { where: { email: { in: emails } }, limit: 50, depth: 0, overrideAccess: true })
+      const users = await dbFind(req.payload, slugs.users, { where: { email: { in: emails } }, limit: 50, depth: 0, overrideAccess: true, req: serverReq(req) })
       const ids = users.docs.map((u) => (u as { id: number | string }).id)
       if (ids.length > 0) data.mentions = ids
     } catch { /* users lookup is best-effort */ }
@@ -413,16 +425,16 @@ function createNotifyMentions(slugs: CollectionSlugs): CollectionAfterChangeHook
     for (const m of mentions) {
       const userId = typeof m === 'object' ? m.id : m
       try {
-        const user = await dbFindByID(req.payload, slugs.users, { id: userId, depth: 0, overrideAccess: true })
+        const user = await dbFindByID(req.payload, slugs.users, { id: userId, depth: 0, overrideAccess: true, req: serverReq(req) })
         if (!user?.email) continue
-        await req.payload.sendEmail({
+        await onceCommitted(req, () => req.payload.sendEmail({
           to: user.email,
           subject: `Vous avez ete mentionne — ticket #${ticketId}`,
           html: emailWrapper('Mention', [
             emailParagraph(`Vous avez ete mentionne dans un message du ticket <strong>#${escapeHtml(String(ticketId))}</strong>.`),
             ...(baseUrl ? [emailButton('Ouvrir le ticket', `${baseUrl}/admin/collections/${slugs.tickets}/${ticketId}`, 'dark')] : []),
           ].join(''), { kind: 'system' }),
-        })
+        }))
       } catch (err) {
         console.error('[support] Failed to notify mention:', err)
       }
@@ -448,6 +460,7 @@ function createSmsNotification(
         id: ticketId,
         depth: 1,
         overrideAccess: true,
+        req: serverReq(req),
       }) as Record<string, unknown>
       const client = typeof ticket.client === 'object' && ticket.client
         ? ticket.client as Record<string, unknown>
@@ -458,16 +471,18 @@ function createSmsNotification(
       const fallback = `ConsilioWEB : nouvelle réponse au ticket ${String(ticket.ticketNumber || '')}.`
       const message = (typeof doc.smsMessage === 'string' && doc.smsMessage.trim())
         || (capability.buildMessage ? await capability.buildMessage({ client, ticket }) : fallback)
-      const result = await capability.adapter.send({
-        message,
-        to: target,
-        payload: req.payload,
-        ticket,
-        client,
+      await onceCommitted(req, async () => {
+        const result = await capability.adapter.send({
+          message,
+          to: target,
+          payload: req.payload,
+          ticket,
+          client,
+        })
+        if (!result.sent && !result.skipped) {
+          req.payload.logger?.warn(`[support:sms] Delivery failed: ${result.error || 'unknown error'}`)
+        }
       })
-      if (!result.sent && !result.skipped) {
-        req.payload.logger?.warn(`[support:sms] Delivery failed: ${result.error || 'unknown error'}`)
-      }
     } catch (error) {
       req.payload.logger?.warn(`[support:sms] Adapter error: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -483,11 +498,13 @@ function createThreadCleanup(
     if (doc.authorType !== 'client' && doc.authorType !== 'email') return doc
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
     if (!ticketId) return doc
-    try {
-      await capability.clean(req.payload, ticketId, doc.id)
-    } catch (error) {
-      req.payload.logger?.warn(`[support:thread-cleanup] ${error instanceof Error ? error.message : String(error)}`)
-    }
+    await onceCommitted(req, async () => {
+      try {
+        await capability.clean(req.payload, ticketId, doc.id)
+      } catch (error) {
+        req.payload.logger?.warn(`[support:thread-cleanup] ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
     return doc
   }
 }
@@ -561,8 +578,9 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
       ] : []),
     ],
     hooks: {
-      beforeChange: [createRestrictClientTicketTarget(slugs), createSanitizeMessageHtml(), createResolveMentions(slugs), createAssignAuthor(slugs)],
-      afterChange: [
+      ...rollbackHooks,
+      beforeChange: stopOnRollback([createRestrictClientTicketTarget(slugs), createLockTicket(slugs), createSanitizeMessageHtml(), createResolveMentions(slugs), createAssignAuthor(slugs)]),
+      afterChange: stopOnRollback([
         ...(options?.capabilities?.sms ? [createSmsNotification(slugs, options.capabilities.sms)] : []),
         createAutoUpdateStatus(slugs),
         createNotifyClient(slugs),
@@ -573,7 +591,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
         createDispatchWebhookOnReply(slugs),
         createNotifyMentions(slugs),
         ...(options?.capabilities?.threadCleanup ? [createThreadCleanup(options.capabilities.threadCleanup)] : []),
-      ],
+      ]),
     },
     access: {
       create: ({ req }) => req.user?.collection === slugs.users || req.user?.collection === slugs.supportClients,
@@ -587,7 +605,7 @@ export function createTicketMessagesCollection(slugs: CollectionSlugs, options?:
           // filter ('ticket.client') as the security boundary — its behaviour
           // through the SQLite adapter is not guaranteed. Empty set → sentinel
           // id so the IN matches nothing (fail closed).
-          const ids = await resolveAccessibleTicketIds(req.payload, slugs, req.user.id)
+          const ids = await resolveAccessibleTicketIds(req.payload, slugs, req.user.id, 'read', serverReq(req))
           return {
             and: [
               { ticket: { in: ids.length > 0 ? ids : [-1] } } as Where,
