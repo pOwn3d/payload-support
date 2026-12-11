@@ -1,15 +1,15 @@
-import type { Endpoint, Where } from 'payload'
+import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireAdmin, handleAuthError } from '../utils/auth'
-import { dbFind } from '../utils/db'
+import { collectBilling, parsePeriod } from '../utils/billing'
 import { escapeHtml } from '../utils/emailTemplate'
 import { generateInvoicePdf, type InvoiceLine } from '../utils/invoicePdf'
-import { agentTicketWhere, withScope } from '../utils/teamAccess'
 
 /**
- * GET /api/support/billing/invoice?from=YYYY-MM-DD&to=YYYY-MM-DD&projectId=...&format=html|pdf
+ * GET /api/support/billing/invoice?from=YYYY-MM-DD&to=YYYY-MM-DD&projectId=...&format=html|pdf&tz=Europe/Paris
  *
- * Admin-only. Renders an invoice for the billable tickets active in the period.
+ * Admin-only. Renders an invoice of what the period owes (see `utils/billing`):
+ * both days included, billable time of the period, flat prices counted once.
  * `format=pdf` returns a real binary PDF (pdfkit); otherwise a self-contained,
  * print-ready HTML document. Defaults to HTML.
  */
@@ -20,7 +20,6 @@ export function createInvoiceEndpoint(slugs: CollectionSlugs): Endpoint {
     handler: async (req) => {
       try {
         requireAdmin(req, slugs)
-        const payload = req.payload
         const url = new URL(req.url!)
         const from = url.searchParams.get('from')
         const to = url.searchParams.get('to')
@@ -30,45 +29,22 @@ export function createInvoiceEndpoint(slugs: CollectionSlugs): Endpoint {
           return Response.json({ error: 'Paramètres from et to requis.' }, { status: 400 })
         }
 
-        const toExclusive = new Date(to)
-        toExclusive.setDate(toExclusive.getDate() + 1)
-        const toIso = toExclusive.toISOString()
-
-        const where: Where = {
-          and: [
-            { billable: { equals: true } },
-            ...(projectId ? [{ project: { equals: Number(projectId) } } as Where] : []),
-            {
-              or: [
-                { and: [{ updatedAt: { greater_than_equal: from } }, { updatedAt: { less_than: toIso } }] },
-                { and: [{ createdAt: { greater_than_equal: from } }, { createdAt: { less_than: toIso } }] },
-                { and: [{ resolvedAt: { greater_than_equal: from } }, { resolvedAt: { less_than: toIso } }] },
-              ],
-            },
-          ],
+        const period = parsePeriod(from, to, url.searchParams.get('tz'))
+        if (!period) {
+          return Response.json({ error: 'Date from/to ou fuseau tz invalide.' }, { status: 400 })
         }
 
-        const scopedWhere = withScope(where, await agentTicketWhere(req, slugs))
-
-        const tickets: Array<Record<string, unknown>> = []
-        let page = 1
-        let hasMore = true
-        while (hasMore && page <= 50) {
-          const batch = await dbFind(payload, slugs.tickets, {
-            where: scopedWhere, limit: 500, page, depth: 2, overrideAccess: true,
-            select: { ticketNumber: true, subject: true, billedAmount: true, totalTimeMinutes: true, project: true, client: true },
-          })
-          tickets.push(...(batch.docs as Array<Record<string, unknown>>))
-          hasMore = batch.hasNextPage ?? false
-          page++
-        }
+        const billed = await collectBilling(req, slugs, {
+          period,
+          projectId,
+          select: { ticketNumber: true, subject: true, project: true, client: true },
+        })
 
         // Shared structured lines (used by both HTML and PDF renderers).
         let totalAmount = 0
         let totalMinutes = 0
-        const lines: InvoiceLine[] = tickets.map((t) => {
-          const amount = typeof t.billedAmount === 'number' ? t.billedAmount : 0
-          const minutes = typeof t.totalTimeMinutes === 'number' ? t.totalTimeMinutes : 0
+        const lines: InvoiceLine[] = billed.map(({ ticket: t, minutes, flatAmount }) => {
+          const amount = flatAmount ?? 0
           totalAmount += amount
           totalMinutes += minutes
           const client = typeof t.client === 'object' && t.client ? (t.client as { company?: string }).company || '' : ''

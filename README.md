@@ -689,12 +689,30 @@ await fetch('/api/support/ai-agent', {
 | `GET` | `/support/admin-stats` | staff | — | Dashboard KPIs, volume series, CSAT and NPS. |
 | `GET` | `/support/export-csv` | staff | — | CSV export of the tickets. |
 | `GET` | `/support/sla-check` | staff | `sla` | Tickets breaching or close to breaching SLA. |
-| `GET` | `/support/billing` | staff | `timeTracking` | Pre-billing for a period, optionally per project. |
+| `GET` | `/support/billing` | staff | `timeTracking` | Pre-billing for a period, optionally per project. See [Billing rules](#billing-rules). |
 | `GET` | `/support/billing/invoice` | staff | `timeTracking` | Invoice for the period, `format=html\|pdf`. |
 | `GET` | `/support/email-stats` | authenticated | `emailTracking` | Email open/sent aggregates. |
 | `GET` | `/support/track-open` | public, HMAC-signed | `emailTracking` | Tracking pixel. |
 | `POST` | `/support/pending-emails/:id/process` | staff | `pendingEmails` | Turn a pending email into a ticket or a reply. |
 | `DELETE` | `/support/purge-logs` | staff | — | Delete logs older than N days. |
+
+#### Billing rules
+
+Both billing endpoints take `from` and `to` as `YYYY-MM-DD`, both days included, and an optional
+IANA `tz` that says where a day starts. The pre-billing view sends the browser's; without it the
+server's zone applies (`TZ`), so pass the same `tz` when you call the invoice by hand.
+
+- Time is the billable time entries dated within the period. Non-billable and volunteer tickets, and
+  non-billable entries, are left out.
+- A fixed amount is counted once: in the period of the first billable time entry of the ticket, or
+  of its creation when it has none. The plugin does not record what you invoiced: time logged on a
+  ticket that had none, or backdated before its first entry, moves the amount to that period.
+- On a flat ticket (`billingType: 'flat'`) it is `billedAmount` when set, else `flatRateAmount`, and
+  its time is never charged by the hour.
+- On an hourly ticket a `billedAmount` is the amount of one month, the calendar month of that first
+  entry: it covers the time of that month, and later months are charged at the hourly rate.
+- Hourly tickets are priced in the pre-billing view, at the rate typed there, each rounded to the
+  cent. The invoice has no hourly rate and shows their time at 0.
 
 ### Settings, notifications and machine-to-machine
 

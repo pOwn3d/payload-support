@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+**Billed amounts change.** Compare the periods you have not invoiced yet before relying on them.
+
+### Changed
+
+- `/support/billing` and `/support/billing/invoice` count the billable time entries of the period,
+  instead of the tickets modified in it (and, on the invoice, their time since creation).
+- A flat price or a recorded `billedAmount` is counted once, on the ticket's first billable time
+  entry, or on its creation without one. Volunteer tickets are left out.
+- On an hourly ticket, `billedAmount` covers the month of that first entry; the time of later months
+  is charged at the hourly rate. A `billedAmount` of 0 on a flat ticket now wins over its flat rate.
+- The pre-billing totals add the tickets one by one, each rounded to the cent.
+- `from` and `to` must be `YYYY-MM-DD` and `tz` an IANA time zone, otherwise the answer is 400.
+- In the `/support/billing` response, `billedAmount` is now the fixed amount counted in the period;
+  each ticket carries `isFlat` and `hourlyMinutes`, and each entry `hourly`.
+
+### Fixed
+
+- The last day of the period was left out, and the quick periods of the pre-billing view started a
+  day early east of UTC.
+- A flat rate was invoiced at 0, non-billable time was counted, and a `billedAmount` came back in
+  every period.
+
 ## [7.0.0] - 2026-12-11
 
 **Breaking.** Upgrading is recommended: account permissions, portal visibility and attachment access

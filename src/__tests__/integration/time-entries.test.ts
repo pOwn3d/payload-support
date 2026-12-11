@@ -5,8 +5,8 @@ const PW = 'test-pw-12345'
 
 /**
  * `tickets.totalTimeMinutes` is a rollup maintained by the TimeEntries hooks, and
- * it is what the invoice endpoint and the CRM view bill on. It only had an
- * afterChange hook, so a deleted entry stayed billed forever.
+ * it is what staff views and exports show. It only had an afterChange hook, so a
+ * deleted entry stayed counted forever.
  */
 describe('time entries → ticket rollup', () => {
   it('recomputes totalTimeMinutes on create AND on delete', async () => {

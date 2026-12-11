@@ -150,8 +150,8 @@ function createRecalculateTicketTime(slugs: CollectionSlugs): CollectionAfterCha
 
 /**
  * Deleting a time entry has to re-roll the ticket total too. Without this the
- * rollup only ever grows: `tickets.totalTimeMinutes` is what the invoice endpoint
- * and the CRM view bill on, so a removed entry stayed billed forever.
+ * rollup only ever grows: `tickets.totalTimeMinutes` is what staff views and
+ * exports show, so a removed entry stayed counted forever.
  */
 function createRecalculateTicketTimeOnDelete(slugs: CollectionSlugs): CollectionAfterDeleteHook {
   return async ({ doc, req }) => {
