@@ -133,6 +133,50 @@ export function deletesTicketsWithTimeUnderARule(transactional: boolean): void {
     expect(after.totalTimeMinutes).toBe(0)
   }, 15_000)
 
+  it('lets a ticket hook delete another entry of the same ticket', async () => {
+    const { ticket } = await ticketWithTime()
+    await payload.create({ collection: 'time-entries', data: { ticket: ticket.id, duration: 5, date: new Date().toISOString() } as any, context: { skipAutomation: true }, overrideAccess: true })
+    const [first, second] = (await payload.find({ collection: 'time-entries', where: { ticket: { equals: ticket.id } }, overrideAccess: true })).docs
+    const hooks = payload.collections.tickets.config.hooks.afterChange
+    let pending = true
+    hooks.push(async ({ doc, req }) => {
+      if (!pending || doc.id !== ticket.id) return
+      pending = false
+      await req.payload.delete({ collection: 'time-entries', id: second.id, req, overrideAccess: true })
+    })
+    try {
+      // No rule: its own nested update would run the hook above with another `req`.
+      await payload.delete({ collection: 'time-entries', id: first.id, context: { skipAutomation: true }, overrideAccess: true })
+    } finally {
+      hooks.pop()
+    }
+    expect((await left(ticket.id)).timeEntries).toBe(0)
+  }, 15_000)
+
+  it('still totals the time after one update of a selection failed', async () => {
+    const { ticket } = await ticketWithTime()
+    await payload.create({ collection: 'time-entries', data: { ticket: ticket.id, duration: 5, date: new Date().toISOString() } as any, context: { skipAutomation: true }, overrideAccess: true })
+    const update = payload.update.bind(payload)
+    let failures = 0
+    const spy = vi.spyOn(payload, 'update').mockImplementation((async (args: any) => {
+      if (args.collection === 'tickets' && failures === 0) {
+        failures++
+        throw new Error('first rollup refused')
+      }
+      return update(args)
+    }) as typeof payload.update)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await payload.delete({ collection: 'time-entries', where: { ticket: { equals: ticket.id } }, context: { skipAutomation: true }, overrideAccess: true })
+      expect(logged).toHaveBeenCalledWith('[support] Failed to recalculate ticket time after delete:', expect.objectContaining({ message: 'first rollup refused' }))
+    } finally {
+      spy.mockRestore()
+      logged.mockRestore()
+    }
+    const after: any = await payload.findByID({ collection: 'tickets', id: ticket.id, depth: 0, overrideAccess: true })
+    expect(after.totalTimeMinutes).toBe(0)
+  }, 15_000)
+
   describe.each(Object.entries(RULES))('with several rows of each kind, rule: %s', (_name, actions) => {
     beforeAll(async () => {
       await payload.delete({ collection: 'automation-rules', where: { id: { exists: true } }, overrideAccess: true })
@@ -191,6 +235,24 @@ export function deletesTicketsWithTimeUnderARule(transactional: boolean): void {
       const other: any = await payload.findByID({ collection: 'tickets', id: ids[1], depth: 0, overrideAccess: true })
       expect([...other.tags].sort()).toEqual(expect.arrayContaining(['design', 'seo']))
       expect(new Set(other.tags).size).toBe(other.tags.length)
+    }, 15_000)
+
+    it('deletes the time entries of one ticket selected in their list', async () => {
+      const { ids } = await clientWithTwoTickets()
+      // A summary already cached: the rule that resolves the ticket would start one
+      // in the background, whose own write races the deletion without transactions.
+      await payload.update({ collection: 'tickets', id: ids[0], data: { aiSummary: 'cached' } as any, context: { skipAutomation: true }, overrideAccess: true })
+      const result = await payload.delete({ collection: 'time-entries', where: { ticket: { equals: ids[0] } }, user: agent, overrideAccess: false })
+      expect(result.errors).toEqual([])
+      expect((await left(ids[0])).timeEntries).toBe(0)
+      const read = (): Promise<any> => payload.findByID({ collection: 'tickets', id: ids[0], depth: 0, overrideAccess: true })
+      const after = await read()
+      expect(after.tags).toEqual(expect.arrayContaining(['design', 'seo']))
+      expect(new Set(after.tags).size).toBe(after.tags.length)
+      expect(after.relatedTickets).toEqual([ids[1]])
+      expect(after.totalTimeMinutes).toBe(0)
+      await payload.update({ collection: 'tickets', id: ids[0], data: { subject: 'edited afterwards' } as any, overrideAccess: true })
+      expect((await read()).subject).toBe('edited afterwards')
     }, 15_000)
 
     it('deletes both tickets selected in the list', async () => {

@@ -38,6 +38,9 @@ See [Upgrading](README.md#upgrading).
   day early east of UTC.
 - A flat rate was invoiced at 0, non-billable time was counted, and a `billedAmount` came back in
   every period.
+- Selecting several time entries of one ticket in their list and deleting them no longer duplicates
+  the ticket's tags, nor is it refused on a transactional database with an automation rule on ticket
+  updates. A ticket already left with duplicated tags is not repaired.
 
 ## [7.0.0] - 2026-12-11
 
