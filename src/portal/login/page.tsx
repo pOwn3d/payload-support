@@ -62,7 +62,7 @@ function SupportLoginContent() {
       const data = await res.json()
 
       if (!res.ok || data.errors) {
-        setError(data.errors?.[0]?.message || 'Email ou mot de passé incorrect.')
+        setError(data.errors?.[0]?.message || 'Email ou mot de passe incorrect.')
         return
       }
 
@@ -340,7 +340,7 @@ function SupportLoginContent() {
 
         <div className="mt-6 flex items-center justify-between text-sm">
           <Link href="/support/forgot-password" className="font-medium text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300">
-            Mot de passé oublié ?
+            Mot de passe oublié ?
           </Link>
           <a href={process.env.NEXT_PUBLIC_SERVER_URL || '/'} className="font-medium text-slate-500 transition-colors hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
             &larr; Retour au site

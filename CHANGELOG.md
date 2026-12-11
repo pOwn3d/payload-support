@@ -41,6 +41,11 @@ See [Upgrading](README.md#upgrading).
 - Selecting several time entries of one ticket in their list and deleting them no longer duplicates
   the ticket's tags, nor is it refused on a transactional database with an automation rule on ticket
   updates. A ticket already left with duplicated tags is not repaired.
+- **Client portal ticket page** on phones and tablets: below 1280 px it is a single column (it kept an
+  empty 320 px column, which hid the conversation on a phone), the urgent contact and the transfer and
+  invite actions follow the conversation, and long words or links wrap.
+- **Client portal wording**: no more personal first name or initials, and « mot de passe » is spelled
+  correctly on the login page. The portal is a copied template: copy it again to get these fixes.
 
 ## [7.0.0] - 2026-12-11
 

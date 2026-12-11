@@ -205,12 +205,13 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
     }
   })()
 
-  // Sidebar content for XL 2-column layout (ticket metadata)
+  // Aside: right column from xl up; below, it follows the conversation and only keeps
+  // what the ticket header does not already show (urgent contact, transfer, invite).
   const ticketSidebar = (
-    <aside className="hidden xl:block">
-      <div className="sticky top-4 space-y-4">
+    <aside className="min-w-0 pb-16 max-xl:print:hidden xl:pb-0">
+      <div className="space-y-4 xl:sticky xl:top-4">
         {/* Status & Priority */}
-        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 p-4 shadow-sm">
+        <div className="hidden xl:block rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 p-4 shadow-sm">
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Détails</h2>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
@@ -266,7 +267,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
           const quoteDoc = typeof ticket.quote === 'object' ? ticket.quote as PayloadDocument : null
           const invoiceDoc = typeof ticket.invoice === 'object' ? ticket.invoice as PayloadDocument : null
           return (
-            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 p-4 shadow-sm">
+            <div className="hidden xl:block rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 p-4 shadow-sm">
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Documents</h2>
               <div className="space-y-2">
                 {quoteDoc && (
@@ -315,7 +316,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
             Besoin urgent ?
           </h2>
           <p className="mb-3 text-xs text-amber-800 dark:text-amber-200">
-            Pour un site indisponible ou un blocage critique, appelez Christophe directement.
+            Pour un site indisponible ou un blocage critique, appelez notre équipe directement.
           </p>
           <a
             href={`tel:${SUPPORT_PHONE_HREF}`}
@@ -332,10 +333,12 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
         <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 p-4 shadow-sm">
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Actions</h2>
           <div className="flex flex-col gap-2">
-            {!isClosed && (
-              <CloseTicketButton ticketId={ticket.id} />
-            )}
-            <PrintButton />
+            <div className="hidden xl:contents">
+              {!isClosed && (
+                <CloseTicketButton ticketId={ticket.id} />
+              )}
+              <PrintButton />
+            </div>
             <TransferAndInviteActions ticketId={ticket.id} />
           </div>
         </div>
@@ -344,7 +347,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
   )
 
   return (
-    <div className="mx-auto px-4 sm:px-6 lg:px-8" style={{ maxWidth: 1920, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 32 }}>
+    <div className="mx-auto grid grid-cols-1 gap-8 sm:px-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_320px]" style={{ maxWidth: 1920 }}>
       {/* Print styles for PDF export */}
       <style dangerouslySetInnerHTML={{ __html: `
         @media print {
@@ -356,7 +359,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
       `}} />
 
       {/* Main column */}
-      <div className="flex flex-col" style={{ height: 'calc(100dvh - 64px)' }}>
+      <div className="flex min-w-0 flex-col xl:h-[calc(100dvh-64px)]">
         {/* Auto-refresh polling */}
         <TicketPolling ticketId={ticket.id} messageCount={messages.docs.length} />
 
@@ -399,7 +402,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                   )}
                 </div>
                 {/* Title */}
-                <h1 className="text-lg font-bold text-slate-900 dark:text-white leading-snug sm:text-xl">{ticket.subject}</h1>
+                <h1 className="text-lg font-bold text-slate-900 dark:text-white leading-snug [overflow-wrap:anywhere] sm:text-xl">{ticket.subject}</h1>
                 {/* Metadata -- hidden on XL (shown in sidebar) */}
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400 xl:hidden">
                   {ticket.category && (
@@ -482,7 +485,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                   {nextStep === 'done'
                     ? 'Ticket resolu'
                     : nextStep === 'us'
-                      ? 'Christophe revient vers vous'
+                      ? 'Notre équipe revient vers vous'
                       : 'On attend votre reponse'}
                 </p>
                 <p className={`text-xs ${
@@ -563,9 +566,9 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
         </div>
 
         {/* Scrollable conversation area */}
-        <div className="flex-1 min-h-0 overflow-y-auto mb-0 rounded-t-2xl border border-b-0 border-slate-200/80 dark:border-slate-700/80 bg-gradient-to-b from-slate-50/50 to-white dark:from-slate-800/50 dark:to-slate-800/90 shadow-sm">
+        <div className="mb-0 xl:min-h-0 xl:flex-1 xl:overflow-y-auto rounded-t-2xl border border-b-0 border-slate-200/80 dark:border-slate-700/80 bg-gradient-to-b from-slate-50/50 to-white dark:from-slate-800/50 dark:to-slate-800/90 shadow-sm">
           {/* Conversation header */}
-          <div className="sticky top-0 z-10 border-b border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-800/80 backdrop-blur-sm px-5 py-3">
+          <div className="top-0 z-10 xl:sticky border-b border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-800/80 backdrop-blur-sm px-5 py-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Conversation</h2>
               <span className="text-xs text-slate-500 dark:text-slate-400">{messages.docs.length} message{messages.docs.length !== 1 ? 's' : ''}</span>
@@ -632,7 +635,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                       </div>
                     ) : (
                       <div className="flex-shrink-0 h-6 w-6 sm:h-7 sm:w-7 rounded-full bg-gradient-to-br from-slate-500 to-slate-700 flex items-center justify-center text-white text-xs font-bold shadow-sm">
-                        CW
+                        S
                       </div>
                     )}
 
@@ -640,7 +643,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                         - client on the RIGHT with soft info-50 background (warm, identifies the user)
                         - support on the LEFT with neutral elevation background
                         - text is left-aligned in BOTH bubbles for readability (per refonte brief) */}
-                    <div className={`group relative max-w-[88%] sm:max-w-[80%] md:max-w-[75%] ${isClient ? 'items-end' : 'items-start'}`}>
+                    <div className={`group relative min-w-0 [overflow-wrap:anywhere] max-w-[88%] sm:max-w-[80%] md:max-w-[75%] ${isClient ? 'items-end' : 'items-start'}`}>
                       <div
                         className={`relative rounded-2xl px-4 py-2.5 text-left ${
                           isClient
@@ -668,7 +671,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                           <DeletedMessage />
                         ) : msg.bodyHtml ? (
                           <div
-                            className="text-sm leading-relaxed [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_blockquote]:opacity-80 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_img]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_p]:mb-1 last:[&_p]:mb-0 [&_a]:text-blue-600 dark:[&_a]:text-blue-400 [&_a]:underline"
+                            className="text-sm leading-relaxed [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_blockquote]:opacity-80 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_img]:my-2 [&_pre]:whitespace-pre-wrap [&_table]:block [&_table]:overflow-x-auto [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_p]:mb-1 last:[&_p]:mb-0 [&_a]:text-blue-600 dark:[&_a]:text-blue-400 [&_a]:underline"
                             dangerouslySetInnerHTML={{ __html: msg.bodyHtml }}
                           />
                         ) : (
@@ -695,7 +698,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                                     <img
                                       src={thumbnailUrl || file.url || ''}
                                       alt={file.alt || file.filename || 'Image jointe'}
-                                      className="max-h-72 w-auto object-contain rounded-xl"
+                                      className="max-h-72 w-auto max-w-full object-contain rounded-xl"
                                       loading="lazy"
                                     />
                                   </a>
@@ -711,7 +714,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                                     src={file.url || ''}
                                     controls
                                     preload="metadata"
-                                    className="max-h-52 max-w-sm rounded-xl bg-black"
+                                    className="max-h-52 w-full max-w-sm rounded-xl bg-black"
                                   />
                                 )
                               })}
@@ -726,7 +729,7 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
                                       href={file.url || '#'}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1.5 rounded-lg bg-white/70 dark:bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors hover:bg-white dark:hover:bg-slate-700"
+                                      className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-white/70 dark:bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors hover:bg-white dark:hover:bg-slate-700"
                                     >
                                       <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
