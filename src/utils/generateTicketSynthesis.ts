@@ -3,6 +3,7 @@ import type { CollectionSlugs } from './slugs'
 import { readSupportSettings, type SupportSettings } from './readSettings'
 import { dbFindByID, dbUpdate, dbFind } from './db'
 import { resolveOllamaBaseUrl } from './aiProvider'
+import { publishedMessagesWhere } from './publishedMessages'
 
 function getClient(aiSettings: SupportSettings['ai']) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -72,9 +73,9 @@ export async function generateTicketSynthesis(args: {
     overrideAccess: true,
   }).catch(() => { /* non-blocking */ })
 
-  // Load all ticket messages, ordered chronologically
+  // Load the published messages, ordered chronologically
   const messagesResult = await dbFind(payload, slugs.ticketMessages, {
-    where: { ticket: { equals: ticketId } },
+    where: publishedMessagesWhere(ticketId),
     sort: 'createdAt',
     limit: 500,
     depth: 0,

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useId, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { RichTextEditor, type RichTextEditorHandle } from '../../components/RichTextEditor/index'
+import { plainTextToEditorHtml } from '../../components/RichTextEditor/plainText'
 import { hasCodeBlocks, htmlToText, MessageWithCodeBlocks, CodeBlockRendererHtml } from '../../components/TicketConversation/components/CodeBlock'
 import { CodeBlockInserter } from '../../components/TicketConversation/components/CodeBlockInserter'
 import { useFeatures } from '../../components/TicketConversation/hooks/useFeatures'
@@ -431,7 +432,7 @@ const [clientTyping, setClientTyping] = useState(false)
     setEditingMsgId(msg.id)
     setEditingBody(msg.body || '')
     // Prefer existing bodyHtml for WYSIWYG edit, fallback to body with <br/> conversion
-    setEditingHtml(msg.bodyHtml || (msg.body || '').replace(/\n/g, '<br/>'))
+    setEditingHtml(msg.bodyHtml || plainTextToEditorHtml(msg.body || ''))
   }
 
   const cancelEditMessage = () => {
@@ -503,8 +504,8 @@ const [clientTyping, setClientTyping] = useState(false)
   const handleAiSuggestionInsert = () => {
     if (!aiSuggestion) return
     setReplyBody(aiSuggestion)
-    setReplyHtml(aiSuggestion.replace(/\n/g, '<br/>'))
-    editorRef.current?.setContent(aiSuggestion.replace(/\n/g, '<br/>'))
+    setReplyHtml(plainTextToEditorHtml(aiSuggestion))
+    editorRef.current?.setContent(plainTextToEditorHtml(aiSuggestion))
     setAiSuggestion(null)
   }
 
@@ -512,7 +513,7 @@ const [clientTyping, setClientTyping] = useState(false)
     if (!replyBody.trim()) return; setAiRewriting(true)
     try {
       const r = await fetch('/api/support/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ action: 'rewrite', text: replyBody, style }) })
-      if (r.ok) { const d = await r.json(); if (d.rewritten) { setReplyBody(d.rewritten); setReplyHtml(d.rewritten.replace(/\n/g, '<br/>')); editorRef.current?.setContent(d.rewritten.replace(/\n/g, '<br/>')) } }
+      if (r.ok) { const d = await r.json(); if (d.rewritten) { setReplyBody(d.rewritten); setReplyHtml(plainTextToEditorHtml(d.rewritten)); editorRef.current?.setContent(plainTextToEditorHtml(d.rewritten)) } }
     } catch {} finally { setAiRewriting(false) }
   }
 
@@ -867,8 +868,8 @@ const [clientTyping, setClientTyping] = useState(false)
                 onInsert={(block) => {
                   const nb = replyBody ? replyBody + block : block
                   setReplyBody(nb)
-                  setReplyHtml(nb.replace(/\n/g, '<br/>'))
-                  editorRef.current?.setContent(nb.replace(/\n/g, '<br/>'))
+                  setReplyHtml(plainTextToEditorHtml(nb))
+                  editorRef.current?.setContent(plainTextToEditorHtml(nb))
                 }}
               />
               {/* #5 — File upload button */}
@@ -891,7 +892,7 @@ const [clientTyping, setClientTyping] = useState(false)
               {features.canned && cannedResponses.length > 0 && (
                 <select className={s.cannedSelect} aria-label={t('detail.cannedResponses')} onChange={(e) => {
                   const cr = cannedResponses.find((c) => String(c.id) === e.target.value)
-                  if (cr) { let b = cr.body; if (client) { b = b.replace(/\{\{client\.firstName\}\}/g, client.firstName).replace(/\{\{client\.company\}\}/g, client.company) }; setReplyBody(b); setReplyHtml(b.replace(/\n/g, '<br/>')); editorRef.current?.setContent(b.replace(/\n/g, '<br/>')) }
+                  if (cr) { let b = cr.body; if (client) { b = b.replace(/\{\{client\.firstName\}\}/g, client.firstName).replace(/\{\{client\.company\}\}/g, client.company) }; setReplyBody(b); setReplyHtml(plainTextToEditorHtml(b)); editorRef.current?.setContent(plainTextToEditorHtml(b)) }
                   e.target.value = ''
                 }}>
                   <option value="">{t('detail.cannedResponses')}</option>

@@ -2,6 +2,7 @@ import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { requireClient, handleAuthError } from '../utils/auth'
 import { dbFind } from '../utils/db'
+import { toClientChatMessage } from '../utils/chatView'
 
 /**
  * GET /api/support/chat-stream?session=xxx
@@ -60,6 +61,7 @@ export function createChatStreamEndpoint(slugs: CollectionSlugs): Endpoint {
               const messages = await dbFind(req.payload, slugs.chatMessages, {
                 where: {
                   session: { equals: sessionId },
+                  client: { equals: userId },
                   createdAt: { greater_than: lastCheck },
                 },
                 sort: 'createdAt',
@@ -71,7 +73,7 @@ export function createChatStreamEndpoint(slugs: CollectionSlugs): Endpoint {
               if (messages.docs.length > 0) {
                 const data = JSON.stringify({
                   type: 'messages',
-                  data: messages.docs,
+                  data: messages.docs.map(toClientChatMessage),
                 })
                 controller.enqueue(encoder.encode(`data: ${data}\n\n`))
                 lastCheck = (messages.docs[messages.docs.length - 1] as any).createdAt

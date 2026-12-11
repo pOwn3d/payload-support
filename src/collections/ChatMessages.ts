@@ -26,6 +26,8 @@ function createRestrictClientChatWrite(slugs: CollectionSlugs): CollectionBefore
     data.client = req.user.id
     data.senderType = 'client'
     delete data.agent
+    // Linking a conversation to a ticket is the team's call.
+    delete data.ticket
 
     // …and the SESSION has to be theirs too. Forcing `client` alone still let a
     // client drop a line INTO someone else's conversation: the agent console

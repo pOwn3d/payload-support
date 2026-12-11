@@ -5,6 +5,16 @@ import { dbFind } from '../utils/db'
 import { agentTicketWhere } from '../utils/teamAccess'
 
 /**
+ * One quoted CSV cell. A spreadsheet runs a cell starting with `= + - @` (or a
+ * leading tab / line break) as a formula, so such a value is prefixed with `'`.
+ */
+function csvCell(value: unknown): string {
+  const text = String(value ?? '')
+  const safe = /^[=+\-@\t\r\n]/.test(text) ? `'${text}` : text
+  return `"${safe.replace(/"/g, '""')}"`
+}
+
+/**
  * GET /api/support/export-csv
  * Admin-only endpoint to export all tickets as CSV.
  */
@@ -52,21 +62,21 @@ export function createExportCsvEndpoint(slugs: CollectionSlugs): Endpoint {
           const tags = Array.isArray(t.tags) ? t.tags.join(', ') : ''
 
           return [
-            String(t.ticketNumber || ''),
-            `"${String(t.subject || '').replace(/"/g, '""')}"`,
-            String(t.status || ''),
-            String(t.priority || ''),
-            String(t.category || ''),
-            client ? `"${String(client.company || '').replace(/"/g, '""')}"` : '',
-            client ? String(client.email || '') : '',
-            project ? `"${String(project.name || '').replace(/"/g, '""')}"` : '',
-            `"${tags}"`,
-            assignedTo ? String(assignedTo.email || '') : '',
-            String(t.totalTimeMinutes || 0),
+            t.ticketNumber || '',
+            t.subject || '',
+            t.status || '',
+            t.priority || '',
+            t.category || '',
+            client?.company || '',
+            client?.email || '',
+            project?.name || '',
+            tags,
+            assignedTo?.email || '',
+            t.totalTimeMinutes || 0,
             t.createdAt ? new Date(String(t.createdAt)).toISOString() : '',
             t.firstResponseAt ? new Date(String(t.firstResponseAt)).toISOString() : '',
             t.resolvedAt ? new Date(String(t.resolvedAt)).toISOString() : '',
-          ].join(',')
+          ].map(csvCell).join(',')
         })
 
         const csv = [csvHeaders.join(','), ...csvRows].join('\n')

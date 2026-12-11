@@ -5,6 +5,7 @@ import type {
   CollectionBeforeDeleteHook,
   CollectionBeforeValidateHook,
   Field,
+  PayloadRequest,
   Where,
 } from 'payload'
 import { Forbidden } from 'payload'
@@ -178,6 +179,8 @@ function createAutoAssignAdmin(slugs: CollectionSlugs): CollectionBeforeChangeHo
         const settings = await readSupportSettings(payload)
         roundRobinEnabled = settings.features.roundRobin === true
       } catch (err) { console.warn('[support] Failed to read round-robin preferences:', err) }
+      // Without round-robin a new ticket stays unassigned: nobody was chosen.
+      if (!roundRobinEnabled) return data
 
       const admins = await payload.find({
         collection: slugs.users,
@@ -187,7 +190,7 @@ function createAutoAssignAdmin(slugs: CollectionSlugs): CollectionBeforeChangeHo
       })
       if (admins.docs.length === 0) return data
 
-      if (roundRobinEnabled && admins.docs.length > 1) {
+      if (admins.docs.length > 1) {
         const counts = await Promise.all(
           admins.docs.map(async (admin) => {
             const result = await payload.count({
@@ -233,8 +236,11 @@ function createTrackAiSummaryOnResolve(
     const wasResolved = previousDoc.status === 'resolved'
     const isResolved = doc.status === 'resolved'
 
+    // `doc` is filtered by the actor's read access, `previousDoc` is not.
+    const cachedSummary = 'aiSummary' in doc ? doc.aiSummary : previousDoc.aiSummary
+
     // Reopening: clear the cached summary so the next resolve regenerates it
-    if (wasResolved && !isResolved && doc.aiSummary) {
+    if (wasResolved && !isResolved && cachedSummary) {
       try {
         await req.payload.update({
           collection: slugs.tickets,
@@ -250,7 +256,7 @@ function createTrackAiSummaryOnResolve(
 
     // Just resolved: trigger generation if not already cached.
     // Fire-and-forget so the admin UI doesn't block on the LLM call.
-    if (!wasResolved && isResolved && !doc.aiSummary) {
+    if (!wasResolved && isResolved && !cachedSummary) {
       // setImmediate keeps the response snappy; failures are logged inside the util.
       setImmediate(() => {
         const operation = generator
@@ -558,6 +564,9 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
 }): CollectionConfig {
   const notificationSlug = options?.notificationSlug || 'admin-notifications'
 
+  // Internal figures and notes: the portal never shows them, so only staff read them.
+  const staffRead = { read: ({ req }: { req: PayloadRequest }) => req.user?.collection === slugs.users }
+
   // Build dynamic fields
   const dynamicFields: Field[] = []
   const capabilities = options?.capabilities
@@ -613,7 +622,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       type: 'row',
       fields: [
         {
-          name: 'billingType',
+          name: 'billingType', access: staffRead,
           type: 'select',
           label: 'Type de facturation',
           defaultValue: 'hourly',
@@ -624,7 +633,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
           admin: { width: '33%' },
         },
         {
-          name: 'flatRateAmount',
+          name: 'flatRateAmount', access: staffRead,
           type: 'number',
           label: 'Montant forfait (EUR)',
           admin: {
@@ -633,7 +642,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
           },
         },
         {
-          name: 'billedAmount',
+          name: 'billedAmount', access: staffRead,
           type: 'number',
           label: 'Montant facturé (EUR)',
           admin: { width: '33%' },
@@ -694,11 +703,13 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
     billingFields.push(
       {
         name: 'billedAt',
+        access: staffRead,
         type: 'date',
         label: 'Facturé le',
       },
       {
         name: 'billingLines',
+        access: staffRead,
         type: 'array',
         label: 'Lignes de facturation',
         fields: [
@@ -715,9 +726,10 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
 
   if (capabilities?.volunteering) {
     billingFields.push(
-      { name: 'volunteer', type: 'checkbox', defaultValue: false, label: 'Bénévolat (non facturé)' },
+      { name: 'volunteer', access: staffRead, type: 'checkbox', defaultValue: false, label: 'Bénévolat (non facturé)' },
       {
         name: 'volunteerValue',
+        access: staffRead,
         type: 'number',
         label: 'Valeur offerte (€)',
         admin: { condition: (data) => Boolean(data?.volunteer) },
@@ -785,7 +797,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
         },
         fields: [
           {
-            name: 'aiSummary',
+            name: 'aiSummary', access: staffRead,
             type: 'textarea',
             label: 'Synthese',
             admin: {
@@ -798,13 +810,13 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
             type: 'row',
             fields: [
               {
-                name: 'aiSummaryGeneratedAt',
+                name: 'aiSummaryGeneratedAt', access: staffRead,
                 type: 'date',
                 label: 'Genere le',
                 admin: { readOnly: true, width: '50%', date: { displayFormat: 'dd/MM/yyyy HH:mm' } },
               },
               {
-                name: 'aiSummaryStatus',
+                name: 'aiSummaryStatus', access: staffRead,
                 type: 'select',
                 label: 'Statut',
                 options: [
@@ -926,7 +938,7 @@ export function createTicketsCollection(slugs: CollectionSlugs, options?: {
       { name: 'relatedTickets', type: 'relationship', relationTo: slugs.tickets, hasMany: true, label: 'Tickets lies', admin: { position: 'sidebar' } },
       { name: 'snoozeUntil', type: 'date', label: 'Snooze jusqu\'au', admin: { position: 'sidebar', date: { pickerAppearance: 'dayAndTime', displayFormat: 'dd/MM/yyyy HH:mm' } } },
       // Billing sidebar
-      { name: 'billable', type: 'checkbox', defaultValue: true, label: 'Facturable', admin: { position: 'sidebar' } },
+      { name: 'billable', access: staffRead, type: 'checkbox', defaultValue: true, label: 'Facturable', admin: { position: 'sidebar' } },
       {
         name: 'showTimeToClient',
         type: 'checkbox',

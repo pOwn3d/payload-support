@@ -6,6 +6,7 @@ import { readSupportSettings } from '../utils/readSettings'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { dbFindByID, dbFind, dbCreate, dbCount } from '../utils/db'
 import { agentCanSeeTicket } from '../utils/teamAccess'
+import { publishedMessagesWhere } from '../utils/publishedMessages'
 
 // Simple RFC-5322 style sanity check — same level of strictness as the
 // portal forms used elsewhere in the plugin. Server-side validation only;
@@ -141,14 +142,9 @@ export function createTransferTicketEndpoint(slugs: CollectionSlugs, store?: Rat
           // emailLogs collection may not exist (feature disabled). Skip silently.
         }
 
-        // Fetch non-internal messages, ordered chronologically
+        // Only what the client already sees, ordered chronologically
         const messages = await dbFind(payload, slugs.ticketMessages, {
-          where: {
-            and: [
-              { ticket: { equals: ticketId } },
-              { isInternal: { equals: false } },
-            ],
-          },
+          where: publishedMessagesWhere(ticketId),
           sort: 'createdAt',
           limit: 200,
           depth: 1,
