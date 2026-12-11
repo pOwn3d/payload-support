@@ -60,6 +60,8 @@ portal copy for attachments.
   generators.
 - Nothing is emailed to the made-up address of a WhatsApp or Messenger contact: the reply is shown
   as not sent, and resending it or sending a reminder answers `422`.
+- Auto-close leaves the tickets of WhatsApp and Messenger contacts alone: it neither reminds them nor
+  resolves them for lack of an answer.
 - The portal registration page is removed. If you copied the portal, copy it again and delete
   `register/`.
 - `POST /support/merge-tickets` answers `409` when both tickets already have a rating, or both have
