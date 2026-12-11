@@ -87,7 +87,8 @@ export function SupportHeader({ user }: { user: SupportUser }) {
     fetchUnread()
     const interval = setInterval(fetchUnread, 30000)
     return () => clearInterval(interval)
-  }, [fetchUnread])
+    // `pathname`: opening a ticket must clear the badge now, not at the next poll
+  }, [fetchUnread, pathname])
 
   // Close user menu on outside click
   useEffect(() => {

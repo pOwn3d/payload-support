@@ -134,7 +134,11 @@ export default defineConfig([
       // erased. `scripts/verify-dist-imports.mjs` now fails the build on it.
       'src/utils/features.ts',
       'src/utils/readSettings.ts',
+      'src/utils/timeZone.ts',
       'src/utils/db.ts',
+      'src/portal/attachmentUpload.ts',
+      'src/utils/ticketTags.ts',
+      'src/utils/channelRecipients.ts',
       '!src/**/*.d.ts',
     ],
     loader: {

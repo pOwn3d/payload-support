@@ -1,4 +1,5 @@
 export { createTicketsCollection } from './Tickets'
+export { createTicketAttachmentsCollection } from './TicketAttachments'
 export { createTicketMessagesCollection } from './TicketMessages'
 export { createSupportClientsCollection } from './SupportClients'
 export { createTimeEntriesCollection } from './TimeEntries'

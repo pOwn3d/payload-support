@@ -4,6 +4,153 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [7.0.0] - 2026-12-11
+
+**Breaking.** Upgrading is recommended: account permissions, portal visibility and attachment access
+are stricter. Check [Upgrading](README.md#upgrading) before you start: higher version floors, and,
+unless `collectionSlugs.media` points at your own collection, a database migration and an updated
+portal copy for attachments.
+
+### Added
+
+- **Time zone** of business hours on the Settings screen (`sla.timeZone`, default `Europe/Paris`).
+- `ticket-attachments` collection: private storage for the files of messages and pending emails,
+  with the `attachments` option, `collectionSlugs.media` / `collectionSlugs.attachments`, and
+  `GET /support/attachment-target`.
+- `copyLegacyAttachments()` and `scripts/copy-attachments.mjs` to copy existing attachments
+  (dry run by default, nothing is deleted).
+- `GET /support/oauth/google`, the browser half of Google sign-in, and `POST /support/mark-read`.
+- `@anthropic-ai/sdk` is an optional peer dependency (`>=0.91.1 <2`).
+
+### Changed
+
+- **The SLA delays of the Settings screen now apply.** With `features.sla` on, a new ticket that no
+  policy matches gets its deadlines from them (by default 2 h and 24 h of business time). Set a
+  delay to `0` to get no deadline. Existing tickets are not touched.
+- Business hours are counted in the configured time zone, no longer in the zone of the server.
+- A scheduled reply counts as the first response when it is sent, not when it is written.
+- `/support/sla-check` also watches escalated tickets.
+- Client emails only invite a reply by email when `capabilities.inboundEmail` is set. If you handle
+  inbound email outside this option, they now point to the support portal instead.
+- **Higher version floors.** The ranges below no longer accept a release of these packages that had
+  a security fix published by 10 December 2026. Their own dependencies are not covered.
+
+  | | Before | Now |
+  |---|---|---|
+  | Node.js | `>=20.9.0` | `^22.24.0 \|\| ^24.24.0 \|\| >=26.15.0` |
+  | `payload`, `@payloadcms/next`, `@payloadcms/richtext-lexical` | `^3.79.1` | `^3.94.2` |
+  | `next` | `^15.2.9 \|\| ^16.0.0` | `^16.4.5` |
+  | `react`, `react-dom` | `^19.0.0` | `~19.0.9 \|\| ~19.1.10 \|\| ~19.2.9 \|\| ^19.3.1` |
+  | `sanitize-html` (runtime dependency) | `^2.17.7` | `^2.18.2` |
+
+  **Next.js 15 is no longer accepted.** Coming from Payload below 3.90.0, a relational database needs
+  a migration: see [Upgrading](README.md#upgrading).
+- Portal accounts can no longer act on the staff collection, whatever rules the host declares on
+  it; visitors cannot write to it, except through Payload's own `first-register` while it is empty.
+  See *Your `users` collection* in the README.
+- The `email` of a portal account is changed by staff only.
+- `POST /support-clients/first-register` answers 403.
+- Two-step sign-in must be completed from the browser that entered the code (`support-2fa` cookie).
+  The shipped portal needs no change; a custom client has to keep cookies between `verify` and the
+  login.
+- Portal accounts have stricter field and write rules. If you built your own portal, rate tickets
+  through the plugin endpoints (the survey is for the ticket owner) rather than the collections.
+- **A new ticket is only assigned automatically when round-robin is on.** Without it the ticket now
+  stays unassigned.
+- `/support/export-csv` quotes every cell.
+- New files are referenced in `attachments[].uploads`; `attachments[].file` is kept for older rows.
+- Attachments record who uploaded them; message writes and account deletion follow that ownership.
+- An upload that fails now stops the message instead of sending it without the file.
+- **Google sign-in no longer creates accounts by default.** An account is created only when
+  `allowedEmailDomains` lists the address's domain; with the option unset or empty, none is.
+  Existing accounts sign in as before. If you relied on open sign-up, list your domains.
+- Only the `anthropic` and `ollama` AI providers make calls. Any other stored provider is refused
+  instead of being sent to Anthropic. `features.ai: false` also stops your title and synthesis
+  generators.
+- Nothing is emailed to the made-up address of a WhatsApp or Messenger contact: the reply is shown
+  as not sent, and resending it or sending a reminder answers `422`.
+- Auto-close leaves the tickets of WhatsApp and Messenger contacts alone: it neither reminds them nor
+  resolves them for lack of an answer.
+- The portal registration page is removed. If you copied the portal, copy it again and delete
+  `register/`.
+- `POST /support/merge-tickets` answers `409` when both tickets already have a rating, or both have
+  a satisfaction survey, instead of failing halfway or discarding one.
+- Deleting a ticket now also deletes its ratings and collaborator invitations.
+- Deleting a ticket no longer updates it first: its time entries are removed and only the stored
+  total is rewritten. Update hooks (yours included), automation rules and their emails no longer run
+  on a ticket being deleted.
+- The ticket counter is created at startup if it is missing.
+- Background tasks started by ticket and message hooks (webhooks, AI generation, push
+  notifications, the agent reply email) start after the commit. On a transactional database, so do
+  the other emails, the admin notifications and the `sms` and `threadCleanup` adapters; without
+  transactions those are awaited as before.
+- The FAQ lists SQLite and Postgres with integer ids as the supported databases.
+
+### Fixed
+
+- `support-uninstall --confirm` and `support-audit-sla --fix` had no effect: `payload run` dropped
+  the options and exited before the script finished. `npx support-audit-sla` now runs as is; if you
+  call `payload run` yourself, put the options after `--`.
+- Verifying a two-step sign-in code answered 500 on SQLite. **Upgrading does not repair the accounts
+  already hit by this**: run the check in [Upgrading](README.md#sqlite-accounts-hit-by-the-two-step-500).
+- Files added to a reply in the ticket view are attachments of the message, not links in its text.
+- AI features work in the published build, and the chosen provider and model are the ones used.
+- "Continue with Google" completes the sign-in.
+- `features: { sla: false }` no longer stops the application from starting. Tickets then have no
+  `slaPolicy` field.
+- Chat, statistics, billing and SLA check responses are no longer cached.
+- Ticket tags are saved, long threads are shown in full, and opening a ticket clears its unread
+  badge without modifying it.
+- **Transactional databases** (Postgres, or SQLite with `transactionOptions`): the hooks now write
+  inside the transaction of the request. Before, a new ticket could be missing from the database
+  although its id was returned, and an agent reply or a resolution could hang.
+- Simultaneous ticket creations no longer fail with "Value must be unique" on Postgres.
+- Simultaneous replies or time entries on one ticket no longer deadlock on Postgres.
+- When a transaction is rolled back by a failing hook, the request now returns an error (bulk
+  updates and deletes included), the remaining hooks do not run, and the emails, webhooks, SMS and
+  notifications of the plugin are dropped. See the limits in the FAQ.
+- On a transactional database: the invitation of a client created by an agent carries a working
+  password link; deleting tickets under team scoping and rating tickets no longer hang under load;
+  the low-rating alert is kept; deleting two time entries at once leaves the right total.
+- The `assign` action of automation rules now assigns the ticket: the agent id was written as text
+  and refused, so the assignment was lost. Rules already in place start applying when you upgrade.
+- An automation rule action with a value the ticket cannot hold is ignored and logged. For `assign`,
+  that is anything but the id of an existing user written as a plain integer (no spaces, leading
+  zero or decimals).
+- Deleting a ticket with logged time, or erasing the account of its client, no longer fails because
+  the ticket is updated on the way: with an automation rule reacting to ticket updates, on a tagged
+  ticket, or on linked tickets deleted together.
+- Deleting a rated or shared ticket works, instead of failing after its messages were already gone.
+- Merging tickets moves every message and time entry (not only the first 500), together with the
+  rating, survey, history, collaborators, drafts, notifications, chat messages, ticket links and
+  attachments.
+- Merging clients works when chat or pending emails are disabled, and when the source client is
+  rated, invited or has pending notifications. It moves every row, not only the first 500 or 1000,
+  the files the source uploaded included, and refuses a client merged into itself.
+- Moving a time entry to another ticket now updates the total of the ticket it left, including
+  while another write reaches that ticket.
+- Merging tickets with time tracking off adds up both time totals instead of resetting the
+  target's. A collaborator whose inviting account was removed no longer blocks a merge.
+- Merging tickets no longer fails after time tracking, chat, pending emails or MCP were turned off
+  with rows left in the database: they move to the kept ticket too.
+- Where the database has transactions on, a deletion or a merge that fails changes nothing. SQLite
+  needs `transactionOptions` for that: see *Deleting and merging* in the README.
+
+### Development
+
+- The repository builds and tests against Payload 3.95.0, and CI adds a job on the lowest declared
+  versions.
+- Publishing runs only from a `v*` tag whose commit is on `main`; it can no longer be started by hand.
+
+### Known issues
+
+- Merging clients still fails after chat was turned off, if the source client has chat messages left
+  in the database. Turn chat back on for the merge.
+- Deleting several time entries of one tagged ticket at once, from their list, duplicates its tags,
+  as in earlier versions; the ticket then refuses further edits. On a transactional database with an
+  automation rule on ticket updates, that deletion is refused and nothing is removed. Delete such
+  entries one at a time.
+
 ## [6.1.0] - 2026-12-10
 
 The MCP feature changes nothing unless you set `features: { mcp: true }`. Turning it on adds three
@@ -104,7 +251,7 @@ changes runtime behaviour.
   ```bash
   npx payload run node_modules/@consilioweb/payload-support/scripts/audit-sla-breaches.mjs
   # then, once you have read the list:
-  npx payload run node_modules/@consilioweb/payload-support/scripts/audit-sla-breaches.mjs --fix
+  npx payload run node_modules/@consilioweb/payload-support/scripts/audit-sla-breaches.mjs -- --fix
   ```
 
 - Eight tests pinning the script's decision rule and its safety properties — that

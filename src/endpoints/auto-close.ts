@@ -1,13 +1,16 @@
-import type { Endpoint } from 'payload'
+import type { Endpoint, Where } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { escapeHtml } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFind, dbCreate, dbUpdate } from '../utils/db'
 import { verifySecret } from '../utils/webhookSecurity'
+import { isChannelAddress } from '../utils/channelRecipients'
 
 /**
  * GET /api/support/auto-close
  * Auto-close inactive tickets. Protected by x-cron-secret header.
+ *
+ * Tickets of channel contacts are left alone: no reminder can reach them.
  */
 export function createAutoCloseEndpoint(slugs: CollectionSlugs): Endpoint {
   return {
@@ -39,6 +42,17 @@ export function createAutoCloseEndpoint(slugs: CollectionSlugs): Endpoint {
 
         const results = { reminded: 0, closed: 0, errors: 0 }
 
+        // Excluded in the queries, not in the loops: these tickets stay waiting,
+        // and would end up filling every batch.
+        const candidates = await dbFind<{ id: number | string; email?: string }>(payload, slugs.supportClients, {
+          where: { email: { like: '.channel' } },
+          pagination: false,
+          depth: 0,
+          overrideAccess: true,
+        })
+        const unreachable = candidates.docs.filter((c) => isChannelAddress(c.email)).map((c) => c.id)
+        const reachable: Where[] = unreachable.length > 0 ? [{ client: { not_in: unreachable } }] : []
+
         // Step 1: Find tickets needing a reminder
         const remindCutoff = new Date(now.getTime() - REMIND_AFTER_DAYS * 24 * 60 * 60 * 1000)
 
@@ -48,6 +62,7 @@ export function createAutoCloseEndpoint(slugs: CollectionSlugs): Endpoint {
               { status: { equals: 'waiting_client' } },
               { autoCloseRemindedAt: { exists: false } },
               { updatedAt: { less_than: remindCutoff.toISOString() } },
+              ...reachable,
             ],
           },
           limit: 50,
@@ -103,6 +118,7 @@ export function createAutoCloseEndpoint(slugs: CollectionSlugs): Endpoint {
           where: {
             and: [
               { status: { equals: 'waiting_client' } },
+              ...reachable,
               {
                 or: [
                   {

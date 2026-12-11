@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { computeSlaState, formatSlaRemaining } from '../views/shared/sla'
 
 // ---------------------------------------------------------------------------
@@ -173,8 +173,10 @@ describe('formatSlaRemaining', () => {
 import { calculateBusinessHoursDeadline } from '../hooks/checkSLA'
 
 describe('calculateBusinessHoursDeadline', () => {
-  // Use UTC dates — the function uses local Date methods without TZ conversion.
-  // We pin times to Tuesday 2024-01-09 so all boundary math is predictable.
+  // These cases are written in local time and rely on the default zone, so the
+  // machine is pinned to it. We pin times to Tuesday 2024-01-09.
+  beforeAll(() => { vi.stubEnv('TZ', 'Europe/Paris') })
+  afterAll(() => { vi.unstubAllEnvs() })
 
   it('adds 60 minutes within the same business day', () => {
     // Tuesday 2024-01-09 at 10:00 local
@@ -254,6 +256,39 @@ describe('calculateBusinessHoursDeadline', () => {
     expect(result.getDate()).toBe(9)
     expect(result.getHours()).toBe(18)
     expect(result.getMinutes()).toBe(0)
+  })
+})
+
+describe('calculateBusinessHoursDeadline — time zone', () => {
+  // The server runs in UTC, as most hosts do.
+  beforeAll(() => { vi.stubEnv('TZ', 'UTC') })
+  afterAll(() => { vi.unstubAllEnvs() })
+
+  const deadline = (start: string, minutes: number, timeZone?: string) =>
+    calculateBusinessHoursDeadline(new Date(start), minutes, timeZone).toISOString()
+
+  it('opens at 9:00 Paris time: a ticket at 8:30 waits for the opening', () => {
+    expect(deadline('2024-01-09T07:30:00Z', 30)).toBe('2024-01-09T08:30:00.000Z')
+    // Summer time: Paris is two hours ahead.
+    expect(deadline('2024-07-09T06:30:00Z', 30)).toBe('2024-07-09T07:30:00.000Z')
+  })
+
+  it('treats 18:30 Paris time as closed', () => {
+    expect(deadline('2024-01-09T17:30:00Z', 60)).toBe('2024-01-10T09:00:00.000Z')
+  })
+
+  it('follows a configured zone', () => {
+    // 13:30 UTC is 8:30 in New York.
+    expect(deadline('2024-01-09T13:30:00Z', 30, 'America/New_York')).toBe('2024-01-09T14:30:00.000Z')
+  })
+
+  it('stays on the wall clock across a summer time change', () => {
+    // Friday 17:00 Paris (UTC+1) → Monday 10:00 Paris (UTC+2).
+    expect(deadline('2024-03-29T16:00:00Z', 120)).toBe('2024-04-01T08:00:00.000Z')
+  })
+
+  it('falls back to Europe/Paris on an unknown zone', () => {
+    expect(deadline('2024-01-09T07:30:00Z', 30, 'Mars/Olympus')).toBe('2024-01-09T08:30:00.000Z')
   })
 })
 

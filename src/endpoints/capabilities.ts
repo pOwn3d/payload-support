@@ -8,6 +8,8 @@ import {
   type InboundEmailInput,
 } from '../utils/webhookSecurity'
 import { agentCanSeeTicket } from '../utils/teamAccess'
+import { aiDisabledResponse, isAiEnabled } from '../utils/aiProvider'
+import { readSupportSettings } from '../utils/readSettings'
 
 export function createInboundEmailEndpoint(
   capability: NonNullable<SupportCapabilities['inboundEmail']>,
@@ -90,6 +92,7 @@ export function createTicketTitleEndpoint(
       if (!(await agentCanSeeTicket(req, slugs, ticketId))) {
         return Response.json({ error: 'Ticket not found' }, { status: 404 })
       }
+      if (!isAiEnabled(req.payload, await readSupportSettings(req.payload))) return aiDisabledResponse()
       const title = await capability.generate(req.payload, ticketId)
       if (!title) return Response.json({ error: 'Generation unavailable' }, { status: 502 })
       return Response.json({ title, status: 'suggested' })
@@ -113,6 +116,7 @@ export function createGenerateMissingTitlesEndpoint(
       if (await limiter.check(String(req.user.id), req)) {
         return Response.json({ error: 'Rate limit exceeded' }, { status: 429 })
       }
+      if (!isAiEnabled(req.payload, await readSupportSettings(req.payload))) return aiDisabledResponse()
       const limit = Math.min(
         Math.max(Number(new URL(req.url || '', 'http://localhost').searchParams.get('limit')) || 8, 1),
         20,

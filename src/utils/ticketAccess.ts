@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from './slugs'
 import { dbFind } from './db'
 
@@ -31,6 +31,7 @@ export async function resolveAccessibleTicketIds(
   slugs: CollectionSlugs,
   clientId: number | string,
   mode: TicketAccessMode = 'read',
+  req?: PayloadRequest,
 ): Promise<Array<number | string>> {
   const ids = new Set<number | string>()
 
@@ -40,6 +41,7 @@ export async function resolveAccessibleTicketIds(
       limit: 5000,
       depth: 0,
       overrideAccess: true,
+      req,
     })
     for (const t of owned.docs) ids.add(t.id as number | string)
   } catch {
@@ -52,6 +54,7 @@ export async function resolveAccessibleTicketIds(
       limit: 1000,
       depth: 0,
       overrideAccess: true,
+      req,
     })
     for (const r of collab.docs) {
       const row = r as { ticket?: number | string | { id?: number | string }; role?: string }

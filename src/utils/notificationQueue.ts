@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from './slugs'
 import { dbCreate } from './db'
 
@@ -18,6 +18,7 @@ export async function queueClientNotification(
   payload: Payload,
   slugs: CollectionSlugs,
   item: QueuedNotification,
+  req?: PayloadRequest,
 ): Promise<void> {
   try {
     await dbCreate(payload, slugs.notificationQueue, {
@@ -29,6 +30,7 @@ export async function queueClientNotification(
         ...(item.ticket ? { ticket: item.ticket } : {}),
       },
       overrideAccess: true,
+      req,
     })
   } catch (err) {
     console.error('[support] Failed to queue client notification:', err)

@@ -859,6 +859,8 @@
     "minutes": "minutes",
     "businessHoursOnly": "Heures ouvrables uniquement",
     "businessHoursDesc": "Le decompte SLA est suspendu en dehors des heures de bureau (Lun-Ven, 9h-18h)",
+    "slaTimeZone": "Fuseau horaire",
+    "slaTimeZoneDesc": "Fuseau dans lequel les heures ouvrables sont comptees",
     "escalationEmail": "Email d'escalade",
     "escalationEmailDesc": "Adresse notifiee en cas de depassement SLA",
     "autoCloseTitle": "Fermeture automatique",

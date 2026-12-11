@@ -5,6 +5,7 @@ import crypto from 'crypto'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { requireClient, handleAuthError } from '../utils/auth'
 import { dbFind, dbCreate } from '../utils/db'
+import { toClientChatMessage } from '../utils/chatView'
 
 
 /**
@@ -46,10 +47,10 @@ export function createChatGetEndpoint(slugs: CollectionSlugs): Endpoint {
           overrideAccess: true,
         })
 
-        return new Response(JSON.stringify({ messages: messages.docs, session }), {
+        return new Response(JSON.stringify({ messages: messages.docs.map(toClientChatMessage), session }), {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': 'private, max-age=300, stale-while-revalidate=600',
+            'Cache-Control': 'no-store',
           },
         })
       } catch (error) {
@@ -108,7 +109,7 @@ export function createChatPostEndpoint(slugs: CollectionSlugs, store?: RateLimit
             overrideAccess: true,
           })
 
-          return Response.json({ session: sessionId, messages: [systemMsg] })
+          return Response.json({ session: sessionId, messages: [toClientChatMessage(systemMsg)] })
         }
 
         // Send a message
@@ -144,7 +145,7 @@ export function createChatPostEndpoint(slugs: CollectionSlugs, store?: RateLimit
             overrideAccess: true,
           })
 
-          return Response.json({ message: newMsg })
+          return Response.json({ message: toClientChatMessage(newMsg) })
         }
 
         // Close session

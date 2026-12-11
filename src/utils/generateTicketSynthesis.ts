@@ -1,22 +1,9 @@
 import type { Payload } from 'payload'
 import type { CollectionSlugs } from './slugs'
-import { readSupportSettings, type SupportSettings } from './readSettings'
+import { DEFAULT_AI_MODEL, readSupportSettings } from './readSettings'
 import { dbFindByID, dbUpdate, dbFind } from './db'
-import { resolveOllamaBaseUrl } from './aiProvider'
-
-function getClient(aiSettings: SupportSettings['ai']) {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const Anthropic = require('@anthropic-ai/sdk').default
-  if (aiSettings.provider === 'ollama') {
-    const baseURL = resolveOllamaBaseUrl()
-    return new Anthropic({ apiKey: 'ollama', baseURL })
-  }
-  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-}
-
-function getModel(aiSettings: SupportSettings['ai']): string {
-  return aiSettings.model || 'claude-haiku-4-5-20251001'
-}
+import { createAiClient, isAiEnabled } from './aiProvider'
+import { publishedMessagesWhere } from './publishedMessages'
 
 interface TicketMessageDoc {
   authorType?: string
@@ -51,7 +38,7 @@ export async function generateTicketSynthesis(args: {
   const { payload, slugs, ticketId } = args
 
   const settings = await readSupportSettings(payload)
-  if (settings.ai.enableSynthesis === false) {
+  if (settings.ai.enableSynthesis === false || !isAiEnabled(payload, settings)) {
     return { summary: '', generatedAt: new Date().toISOString(), status: 'skipped', reason: 'synthesis disabled' }
   }
 
@@ -72,9 +59,9 @@ export async function generateTicketSynthesis(args: {
     overrideAccess: true,
   }).catch(() => { /* non-blocking */ })
 
-  // Load all ticket messages, ordered chronologically
+  // Load the published messages, ordered chronologically
   const messagesResult = await dbFind(payload, slugs.ticketMessages, {
-    where: { ticket: { equals: ticketId } },
+    where: publishedMessagesWhere(ticketId),
     sort: 'createdAt',
     limit: 500,
     depth: 0,
@@ -138,12 +125,10 @@ Regles strictes :
 
 Reponds UNIQUEMENT avec la liste de puces, rien d'autre.`
 
-  const anthropic = getClient(settings.ai)
-  const model = getModel(settings.ai)
-
   try {
+    const anthropic = await createAiClient(payload, settings)
     const res = await anthropic.messages.create({
-      model,
+      model: settings.ai.model || DEFAULT_AI_MODEL,
       max_tokens: 600,
       messages: [{ role: 'user', content: prompt }],
     })

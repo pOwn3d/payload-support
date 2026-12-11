@@ -1,8 +1,10 @@
 'use client'
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { fetchTicketMessages } from './fetchTicketMessages'
 import type { Message, TimeEntry, ClientInfo, CannedResponse, ActivityEntry, SatisfactionSurvey } from './types'
 import type { RichTextEditorHandle } from './context'
+import { plainTextToEditorHtml } from '../RichTextEditor/plainText'
 import { C, s, layoutStyles } from './constants'
 import { getDateLabel, formatMessageDate } from './utils'
 import { CodeBlockRenderer, CodeBlockRendererHtml } from './components/CodeBlock'
@@ -25,6 +27,8 @@ import { useFeatures } from './hooks/useFeatures'
 import { SkeletonText } from './SkeletonText'
 import { RewriteDropdown } from './RewriteDropdown'
 import { AdminErrorBoundary } from '../../views/shared/ErrorBoundary'
+import { attachedFiles } from '../../portal/attachmentUpload'
+import { isChannelAddress } from '../../utils/channelRecipients'
 import '../../styles/theme.css'
 
 const TicketConversationInner: React.FC = () => {
@@ -67,7 +71,7 @@ const TicketConversationInner: React.FC = () => {
     if (!id) return
     try {
       const [msgRes, timeRes, ticketRes, cannedRes, activityRes, csatRes] = await Promise.all([
-        fetch(`/api/ticket-messages?where[ticket][equals]=${id}&sort=createdAt&limit=200&depth=1`, { credentials: 'include' }),
+        fetchTicketMessages(id),
         fetch(`/api/time-entries?where[ticket][equals]=${id}&sort=-date&limit=50&depth=0`, { credentials: 'include' }),
         fetch(`/api/tickets/${id}?depth=1`, { credentials: 'include' }),
         fetch(`/api/canned-responses?sort=sortOrder&limit=50&depth=0`, { credentials: 'include' }),
@@ -189,11 +193,11 @@ const TicketConversationInner: React.FC = () => {
   // Mark ticket as read by admin
   useEffect(() => {
     if (!id) return
-    fetch(`/api/tickets/${id}`, {
-      method: 'PATCH',
+    fetch('/api/support/mark-read', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ lastAdminReadAt: new Date().toISOString() }),
+      body: JSON.stringify({ ticketId: id }),
     }).catch(() => {})
   }, [id, messages.length]) // re-mark on new messages
 
@@ -259,7 +263,7 @@ const TicketConversationInner: React.FC = () => {
     const poll = async () => {
       try {
         const [msgRes, ticketRes, activityRes] = await Promise.all([
-          fetch(`/api/ticket-messages?where[ticket][equals]=${id}&sort=createdAt&limit=200&depth=1`, { credentials: 'include' }),
+          fetchTicketMessages(id),
           fetch(`/api/tickets/${id}?depth=0`, { credentials: 'include' }),
           fetch(`/api/ticket-activity-log?where[ticket][equals]=${id}&sort=-createdAt&limit=50&depth=0`, { credentials: 'include' }),
         ])
@@ -557,6 +561,13 @@ const TicketConversationInner: React.FC = () => {
                                 const openedAt = msgExt.emailOpenedAt
                                 const sentTo = msgExt.emailSentTo
 
+                                if (isChannelAddress(sentTo || client?.email)) {
+                                  return (
+                                    <span title="Ce contact vient d’un canal et n’a pas de boîte e-mail" style={{ fontSize: '10px', color: '#b45309', fontWeight: 600, cursor: 'help' }}>
+                                      Non envoyé
+                                    </span>
+                                  )
+                                }
                                 if (openedAt) {
                                   const openDate = new Date(openedAt).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' })
                                   return (
@@ -628,9 +639,7 @@ const TicketConversationInner: React.FC = () => {
                           {/* Attachments */}
                           {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                             <div style={{ marginTop: '8px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                              {msg.attachments.map((att, i) => {
-                                const file = typeof att.file === 'object' ? att.file : null
-                                if (!file) return null
+                              {attachedFiles(msg.attachments).map((file, i) => {
                                 const mime = (file.mimeType || file.filename || '').toLowerCase()
                                 const isImage = mime.includes('image/') || /\.(png|jpg|jpeg|webp|gif|svg)$/i.test(file.filename || '')
                                 const isGif = mime.includes('image/gif') || /\.gif$/i.test(file.filename || '')
@@ -703,7 +712,7 @@ const TicketConversationInner: React.FC = () => {
                               >
                                 Supprimer
                               </button>
-                              {msg.authorType === 'admin' && !msg.isInternal && (
+                              {msg.authorType === 'admin' && !msg.isInternal && !isChannelAddress(client?.email) && (
                                 <button
                                   type="button"
                                   onClick={() => handleResend(msg.id)}
@@ -802,8 +811,8 @@ const TicketConversationInner: React.FC = () => {
             onInsert={(block) => {
               const nb = replyBody ? replyBody + block : block
               setReplyBody(nb)
-              setReplyHtml(nb.replace(/\n/g, '<br/>'))
-              replyEditorRef.current?.setContent(nb.replace(/\n/g, '<br/>'))
+              setReplyHtml(plainTextToEditorHtml(nb))
+              replyEditorRef.current?.setContent(plainTextToEditorHtml(nb))
             }}
           />
 {features.canned && cannedResponses.length > 0 && (

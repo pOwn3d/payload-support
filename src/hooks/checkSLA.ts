@@ -1,102 +1,106 @@
-import type { CollectionAfterChangeHook, Payload } from 'payload'
+import type { CollectionAfterChangeHook, Payload, PayloadRequest } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { createAdminNotification } from '../utils/adminNotification'
 import { emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
 import { dbFindByID, dbFind, dbUpdate } from '../utils/db'
+import { onceCommitted, serverReq } from '../utils/transaction'
+import { wallClock } from '../utils/timeZone'
+import { isNewlyPublished } from '../utils/publishedMessages'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyDoc = any
 
 /**
  * Calculate a business-hours deadline from a start date.
- * Business hours: Mon-Fri, 9:00-18:00 (Europe/Paris).
+ * Business hours: Mon-Fri, 9:00-18:00 in `timeZone`, whatever the zone of the server.
  * @param start - start date
  * @param minutes - number of business-hour minutes to add
+ * @param timeZone - IANA zone name, Europe/Paris by default
  * @returns deadline date
  */
-export function calculateBusinessHoursDeadline(start: Date, minutes: number): Date {
+export function calculateBusinessHoursDeadline(start: Date, minutes: number, timeZone?: string): Date {
   const BUSINESS_START = 9
   const BUSINESS_END = 18
 
   let remaining = minutes
-  const current = new Date(start)
+  const zone = wallClock(timeZone)
+  const current = zone.toWall(start)
 
   // If start is outside business hours, move to next business period
-  current.setMilliseconds(0)
-  current.setSeconds(0)
+  current.setUTCSeconds(0, 0)
   moveToBusinessHours(current, BUSINESS_START, BUSINESS_END)
 
   while (remaining > 0) {
-    const day = current.getDay() // 0=Sun, 6=Sat
+    const day = current.getUTCDay() // 0=Sun, 6=Sat
 
     // Skip weekends
     if (day === 0) {
-      current.setDate(current.getDate() + 1)
-      current.setHours(BUSINESS_START, 0, 0, 0)
+      current.setUTCDate(current.getUTCDate() + 1)
+      current.setUTCHours(BUSINESS_START, 0, 0, 0)
       continue
     }
     if (day === 6) {
-      current.setDate(current.getDate() + 2)
-      current.setHours(BUSINESS_START, 0, 0, 0)
+      current.setUTCDate(current.getUTCDate() + 2)
+      current.setUTCHours(BUSINESS_START, 0, 0, 0)
       continue
     }
 
     // Calculate remaining minutes in the current business day
-    const currentMinuteOfDay = current.getHours() * 60 + current.getMinutes()
+    const currentMinuteOfDay = current.getUTCHours() * 60 + current.getUTCMinutes()
     const endOfDayMinute = BUSINESS_END * 60
     const minutesLeftToday = Math.max(0, endOfDayMinute - currentMinuteOfDay)
 
     if (remaining <= minutesLeftToday) {
       // Deadline falls within today
-      current.setMinutes(current.getMinutes() + remaining)
+      current.setUTCMinutes(current.getUTCMinutes() + remaining)
       remaining = 0
     } else {
       // Consume the rest of today and move to next business day
       remaining -= minutesLeftToday
-      current.setDate(current.getDate() + 1)
-      current.setHours(BUSINESS_START, 0, 0, 0)
+      current.setUTCDate(current.getUTCDate() + 1)
+      current.setUTCHours(BUSINESS_START, 0, 0, 0)
     }
   }
 
-  return current
+  return zone.fromWall(current)
 }
 
 /**
  * Move a date forward to the next business-hours period if currently outside.
  */
 function moveToBusinessHours(date: Date, startHour: number, endHour: number): void {
-  const day = date.getDay()
-  const hour = date.getHours()
+  const day = date.getUTCDay()
+  const hour = date.getUTCHours()
 
   // Weekend -> next Monday
   if (day === 0) {
-    date.setDate(date.getDate() + 1)
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() + 1)
+    date.setUTCHours(startHour, 0, 0, 0)
     return
   }
   if (day === 6) {
-    date.setDate(date.getDate() + 2)
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() + 2)
+    date.setUTCHours(startHour, 0, 0, 0)
     return
   }
 
   // Before business hours -> move to start
   if (hour < startHour) {
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCHours(startHour, 0, 0, 0)
     return
   }
 
   // After business hours -> next business day
   if (hour >= endHour) {
-    date.setDate(date.getDate() + 1)
-    date.setHours(startHour, 0, 0, 0)
+    date.setUTCDate(date.getUTCDate() + 1)
+    date.setUTCHours(startHour, 0, 0, 0)
     // Skip weekend if needed
-    const newDay = date.getDay()
+    const newDay = date.getUTCDay()
     if (newDay === 6) {
-      date.setDate(date.getDate() + 2)
+      date.setUTCDate(date.getUTCDate() + 2)
     } else if (newDay === 0) {
-      date.setDate(date.getDate() + 1)
+      date.setUTCDate(date.getUTCDate() + 1)
     }
   }
 }
@@ -133,7 +137,11 @@ async function resolveSlaPolicy(
   payload: Payload,
   ticket: AnyDoc,
   slugs: CollectionSlugs,
+  req: PayloadRequest,
 ): Promise<AnyDoc | null> {
+  // `features.sla: false` registers no policy collection: there is nothing to look up.
+  if (!payload.collections[slugs.slaPolicies as never]) return null
+
   // If ticket has an explicit SLA policy assigned
   const policyRef = field(ticket, 'slaPolicy')
   if (policyRef) {
@@ -150,6 +158,7 @@ async function resolveSlaPolicy(
           id: policyId as number,
           depth: 0,
           overrideAccess: true,
+          req: serverReq(req),
         })
       } catch {
         // Policy not found, fall through
@@ -166,7 +175,7 @@ async function resolveSlaPolicy(
     try {
       const teamPolicies = await dbFind(payload, slugs.slaPolicies, {
         where: { and: [{ team: { equals: teamId } }, { priority: { equals: priority } }] },
-        limit: 1, depth: 0, overrideAccess: true,
+        limit: 1, depth: 0, overrideAccess: true, req: serverReq(req),
       })
       if (teamPolicies.docs.length > 0) return teamPolicies.docs[0]
     } catch { /* fall through to default */ }
@@ -184,6 +193,7 @@ async function resolveSlaPolicy(
       limit: 1,
       depth: 0,
       overrideAccess: true,
+      req: serverReq(req),
     })
     if (defaults.docs.length > 0) {
       return defaults.docs[0]
@@ -204,18 +214,19 @@ async function handleSlaBreach(
   type: 'first_response' | 'resolution',
   slugs: CollectionSlugs,
   notificationSlug: string,
+  req: PayloadRequest,
 ): Promise<void> {
   const ticketNumber = (ticket.ticketNumber as string) || 'TK-????'
   const subject = (ticket.subject as string) || 'Support'
   const typeLabel = type === 'first_response' ? 'premiere reponse' : 'resolution'
 
   // Create admin notification
-  await createAdminNotification(payload, {
+  await onceCommitted(req, () => createAdminNotification(payload, {
     title: `SLA depasse : ${ticketNumber}`,
     message: `Le delai de ${typeLabel} a ete depasse pour le ticket ${ticketNumber} — ${subject}`,
     type: 'sla_alert',
     link: `/admin/collections/${slugs.tickets}/${ticket.id}`,
-  }, notificationSlug)
+  }, notificationSlug))
 
   // Check if the SLA policy has escalation configured
   const policyRef = field(ticket, 'slaPolicy')
@@ -235,6 +246,7 @@ async function handleSlaBreach(
         id: policyId as number,
         depth: 0,
         overrideAccess: true,
+        req: serverReq(req),
       })
     }
   } catch {
@@ -256,16 +268,17 @@ async function handleSlaBreach(
           id: escalateToId as number,
           depth: 0,
           overrideAccess: true,
+          req: serverReq(req),
         })
 
     if (!escalateUser?.email) return
 
     const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
     const adminUrl = `${baseUrl}/admin/collections/${slugs.tickets}/${ticket.id}`
-    const settings = await readSupportSettings(payload)
+    const settings = await readSupportSettings(payload, undefined, serverReq(req))
     const supportEmail = settings.email.replyToAddress || settings.sla.escalationEmail || process.env.SUPPORT_EMAIL || ''
 
-    await payload.sendEmail({
+    await onceCommitted(req, () => payload.sendEmail({
       to: escalateUser.email as string,
       ...(supportEmail ? { replyTo: supportEmail } : {}),
       subject: `SLA depasse : [${ticketNumber}] ${subject}`,
@@ -274,7 +287,7 @@ async function handleSlaBreach(
         emailParagraph(`Ce ticket necessite une attention immediate.`),
         emailButton('Ouvrir le ticket', adminUrl, 'dark'),
       ].join('')),
-    })
+    }))
 
     console.log(`[sla] Escalation email sent to ${escalateUser.email} for ${ticketNumber} (${type})`)
   } catch (err) {
@@ -299,34 +312,46 @@ export function createAssignSlaDeadlines(slugs: CollectionSlugs, notificationSlu
 
     if (!isCreate && !policyChanged) return doc
 
+    // `features.sla: false`: no policy, and no deadline from the settings either.
+    if (!payload.collections[slugs.slaPolicies as never]) return doc
+
     try {
-      const policy = await resolveSlaPolicy(payload, doc, slugs)
-      if (!policy) return doc
+      const policy = await resolveSlaPolicy(payload, doc, slugs, req)
+      // Without a policy, the delays of the Settings screen apply to new tickets
+      // only: an existing ticket keeps the deadlines it has.
+      if (!policy && !isCreate) return doc
 
+      const { sla } = await readSupportSettings(payload, undefined, serverReq(req))
       const createdAt = new Date(doc.createdAt as string)
-      const businessOnly = policy.businessHoursOnly as boolean
-      const firstResponseMinutes = policy.firstResponseTime as number
-      const resolutionMinutes = policy.resolutionTime as number
+      const businessOnly = policy ? (policy.businessHoursOnly as boolean) : sla.businessHoursOnly
+      const firstResponseMinutes = (policy ? policy.firstResponseTime : sla.firstResponseMinutes) as number
+      const resolutionMinutes = (policy ? policy.resolutionTime : sla.resolutionMinutes) as number
 
-      const calcDeadline = businessOnly ? calculateBusinessHoursDeadline : calculateCalendarDeadline
+      const calcDeadline = (minutes: number): string => (businessOnly
+        ? calculateBusinessHoursDeadline(createdAt, minutes, sla.timeZone)
+        : calculateCalendarDeadline(createdAt, minutes)
+      ).toISOString()
 
-      const slaFirstResponseDue = calcDeadline(createdAt, firstResponseMinutes).toISOString()
-      const slaResolutionDue = calcDeadline(createdAt, resolutionMinutes).toISOString()
-
+      // The settings only fill a deadline the ticket was not created with, and a
+      // delay left at zero there sets none.
+      const applies = (key: string, minutes: number): boolean =>
+        Boolean(policy) || (minutes > 0 && !field(doc, key))
       const updateData: Record<string, unknown> = {
-        slaFirstResponseDue,
-        slaResolutionDue,
+        ...(applies('slaFirstResponseDue', firstResponseMinutes) ? { slaFirstResponseDue: calcDeadline(firstResponseMinutes) } : {}),
+        ...(applies('slaResolutionDue', resolutionMinutes) ? { slaResolutionDue: calcDeadline(resolutionMinutes) } : {}),
       }
 
       // Also link default policy if none was explicitly set
-      if (!field(doc, 'slaPolicy') && policy.id) {
+      if (!field(doc, 'slaPolicy') && policy?.id) {
         updateData.slaPolicy = policy.id
       }
+      if (Object.keys(updateData).length === 0) return doc
 
       await dbUpdate(payload, slugs.tickets, {
         id: doc.id,
         data: updateData,
         overrideAccess: true,
+        req: serverReq(req),
       })
     } catch (err) {
       console.error('[sla] Failed to assign SLA deadlines:', err)
@@ -373,10 +398,11 @@ export function createCheckSlaOnResolve(slugs: CollectionSlugs, notificationSlug
         id: doc.id,
         data: { slaResolutionBreached: breached },
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       if (breached) {
-        await handleSlaBreach(payload, doc, 'resolution', slugs, notificationSlug)
+        await handleSlaBreach(payload, doc, 'resolution', slugs, notificationSlug, req)
       }
     } catch (err) {
       console.error('[sla] Failed to check SLA on resolve:', err)
@@ -408,6 +434,7 @@ export function createPauseSlaOnHold(slugs: CollectionSlugs): CollectionAfterCha
           id: doc.id,
           data: { slaPausedAt: new Date().toISOString() },
           overrideAccess: true,
+          req: serverReq(req),
         })
       } else if (wasWaiting && !isWaiting && doc.slaPausedAt) {
         // Leaving hold — extend the deadline by however long we were paused.
@@ -416,7 +443,7 @@ export function createPauseSlaOnHold(slugs: CollectionSlugs): CollectionAfterCha
         if (pausedMs > 0) {
           data.slaResolutionDue = new Date(new Date(doc.slaResolutionDue as string).getTime() + pausedMs).toISOString()
         }
-        await req.payload.update({ collection: slugs.tickets, id: doc.id, data, overrideAccess: true })
+        await req.payload.update({ collection: slugs.tickets, id: doc.id, data, overrideAccess: true, req: serverReq(req) })
       }
     } catch (err) {
       console.error('[sla] Failed to pause/resume SLA on hold:', err)
@@ -430,8 +457,8 @@ export function createPauseSlaOnHold(slugs: CollectionSlugs): CollectionAfterCha
  * Runs as afterChange on ticket-messages collection.
  */
 export function createCheckSlaOnReply(slugs: CollectionSlugs, notificationSlug = 'admin-notifications'): CollectionAfterChangeHook {
-  return async ({ doc, operation, req }) => {
-    if (operation !== 'create') return doc
+  return async ({ doc, previousDoc, operation, req }) => {
+    if (!isNewlyPublished(doc, previousDoc, operation)) return doc
     if (doc.authorType !== 'admin' || doc.isInternal) return doc
 
     try {
@@ -442,6 +469,7 @@ export function createCheckSlaOnReply(slugs: CollectionSlugs, notificationSlug =
         id: ticketId as number,
         depth: 1,
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       if (!ticket) return doc
@@ -458,11 +486,12 @@ export function createCheckSlaOnReply(slugs: CollectionSlugs, notificationSlug =
         id: ticketId as number,
         data: { slaFirstResponseBreached: breached },
         overrideAccess: true,
+        req: serverReq(req),
       })
 
       // Notify on breach if escalation is configured
       if (breached) {
-        await handleSlaBreach(payload, ticket, 'first_response', slugs, notificationSlug)
+        await handleSlaBreach(payload, ticket, 'first_response', slugs, notificationSlug, req)
       }
     } catch (err) {
       console.error('[sla] Failed to check SLA on reply:', err)

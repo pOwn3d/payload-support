@@ -2,6 +2,7 @@ import { APIError } from 'payload'
 import type { CollectionBeforeChangeHook, CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { dbFind } from '../utils/db'
+import { serverReq } from '../utils/transaction'
 import { agentChatWhere } from '../utils/teamAccess'
 
 /**
@@ -26,6 +27,8 @@ function createRestrictClientChatWrite(slugs: CollectionSlugs): CollectionBefore
     data.client = req.user.id
     data.senderType = 'client'
     delete data.agent
+    // Linking a conversation to a ticket is the team's call.
+    delete data.ticket
 
     // …and the SESSION has to be theirs too. Forcing `client` alone still let a
     // client drop a line INTO someone else's conversation: the agent console
@@ -43,6 +46,7 @@ function createRestrictClientChatWrite(slugs: CollectionSlugs): CollectionBefore
       limit: 1,
       depth: 0,
       overrideAccess: true,
+      req: serverReq(req),
     })
     const owner = existing.docs[0]?.client
     const ownerId = owner && typeof owner === 'object' ? (owner as { id?: unknown }).id : owner

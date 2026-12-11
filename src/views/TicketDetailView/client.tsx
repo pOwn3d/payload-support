@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useId, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { RichTextEditor, type RichTextEditorHandle } from '../../components/RichTextEditor/index'
+import { plainTextToEditorHtml } from '../../components/RichTextEditor/plainText'
 import { hasCodeBlocks, htmlToText, MessageWithCodeBlocks, CodeBlockRendererHtml } from '../../components/TicketConversation/components/CodeBlock'
 import { CodeBlockInserter } from '../../components/TicketConversation/components/CodeBlockInserter'
 import { useFeatures } from '../../components/TicketConversation/hooks/useFeatures'
@@ -21,6 +22,10 @@ import { ALIASES, STATUS_STYLE } from './constants'
 import { timeAgo, dateLabel } from './helpers'
 import { RewriteDropdown } from './RewriteDropdown'
 import { NextActionItem } from './NextActionItem'
+import { attachedFiles, uploadAttachments } from '../../portal/attachmentUpload'
+import { isChannelAddress } from '../../utils/channelRecipients'
+import { fetchTicketMessages } from '../../components/TicketConversation/fetchTicketMessages'
+import { TICKET_TAGS } from '../../utils/ticketTags'
 
 export const TicketDetailClient: React.FC = () => {
   const { t } = useTranslation()
@@ -120,14 +125,14 @@ const [clientTyping, setClientTyping] = useState(false)
   // #6 — Tags state
   const [tags, setTags] = useState<string[]>([])
   const [addingTag, setAddingTag] = useState(false)
-  const [newTagValue, setNewTagValue] = useState('')
+  const [tagError, setTagError] = useState(false)
 
   // ─── DATA FETCHING ───
   const fetchAll = useCallback(async () => {
     if (!ticketId) return
     try {
       const [mr, tr, ter, ar, cr] = await Promise.all([
-        fetch(`/api/ticket-messages?where[ticket][equals]=${ticketId}&sort=createdAt&limit=200&depth=1`, { credentials: 'include' }),
+        fetchTicketMessages(ticketId),
         fetch(`/api/tickets/${ticketId}?depth=1`, { credentials: 'include' }),
         fetch(`/api/time-entries?where[ticket][equals]=${ticketId}&sort=-date&limit=50&depth=0`, { credentials: 'include' }),
         fetch(`/api/ticket-activity-log?where[ticket][equals]=${ticketId}&sort=-createdAt&limit=30&depth=0`, { credentials: 'include' }),
@@ -186,7 +191,7 @@ const [clientTyping, setClientTyping] = useState(false)
       if (failCountRef.current.messages >= MAX_FAILS) return
       try {
         const [mr, tr] = await Promise.all([
-          fetch(`/api/ticket-messages?where[ticket][equals]=${ticketId}&sort=createdAt&limit=200&depth=1`, { credentials: 'include' }),
+          fetchTicketMessages(ticketId),
           fetch(`/api/tickets/${ticketId}?depth=0`, { credentials: 'include' }),
         ])
         if (mr.ok && tr.ok) {
@@ -200,7 +205,7 @@ const [clientTyping, setClientTyping] = useState(false)
   }, [ticketId, loading])
   useEffect(() => { // Mark read
     if (!ticketId) return
-    fetch(`/api/tickets/${ticketId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ lastAdminReadAt: new Date().toISOString() }) }).catch(() => {})
+    fetch('/api/support/mark-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ticketId }) }).catch(() => {})
   }, [ticketId, messages.length])
   useEffect(() => { // Typing
     if (!ticketId) return
@@ -364,27 +369,23 @@ const [clientTyping, setClientTyping] = useState(false)
     setSending(true)
     try {
       // #5 — Upload pending files first
-      const uploadedLinks: string[] = []
-      for (const file of pendingFiles) {
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('_payload', JSON.stringify({ alt: file.name }))
-        try {
-          const ur = await fetch('/api/media', { method: 'POST', credentials: 'include', body: formData })
-          if (ur.ok) {
-            const ud = await ur.json()
-            if (ud.doc?.url) uploadedLinks.push(`[${ud.doc.filename || file.name}](${ud.doc.url})`)
-          }
-        } catch { /* silent */ }
+      let attachments
+      try {
+        attachments = await uploadAttachments(pendingFiles)
+      } catch (err) {
+        // Keep the draft: nothing leaves without its files.
+        alert(err instanceof Error ? err.message : String(err))
+        return
       }
-      const finalBody = uploadedLinks.length > 0 ? `${replyBody.trim()}\n\n${uploadedLinks.join('\n')}` : (replyBody.trim() || '[Contenu enrichi]')
-      const finalHtml = uploadedLinks.length > 0 ? `${replyHtml || replyBody.trim()}<br/><br/>${uploadedLinks.map((l) => l.replace(/\[(.+?)\]\((.+?)\)/g, '<a href="$2">$1</a>')).join('<br/>')}` : (replyHtml || undefined)
+      const finalBody = replyBody.trim() || '[Contenu enrichi]'
+      const finalHtml = replyHtml || undefined
 
       const res = await fetch('/api/ticket-messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({
           ticket: Number(ticketId),
           body: finalBody,
           ...(finalHtml ? { bodyHtml: finalHtml } : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
           authorType: sendAsClient ? 'client' : 'admin',
           ...(sendAsClient && client ? { authorClient: client.id } : {}),
           ...(fromAlias && !sendAsClient ? { fromAlias } : {}),
@@ -431,7 +432,7 @@ const [clientTyping, setClientTyping] = useState(false)
     setEditingMsgId(msg.id)
     setEditingBody(msg.body || '')
     // Prefer existing bodyHtml for WYSIWYG edit, fallback to body with <br/> conversion
-    setEditingHtml(msg.bodyHtml || (msg.body || '').replace(/\n/g, '<br/>'))
+    setEditingHtml(msg.bodyHtml || plainTextToEditorHtml(msg.body || ''))
   }
 
   const cancelEditMessage = () => {
@@ -503,8 +504,8 @@ const [clientTyping, setClientTyping] = useState(false)
   const handleAiSuggestionInsert = () => {
     if (!aiSuggestion) return
     setReplyBody(aiSuggestion)
-    setReplyHtml(aiSuggestion.replace(/\n/g, '<br/>'))
-    editorRef.current?.setContent(aiSuggestion.replace(/\n/g, '<br/>'))
+    setReplyHtml(plainTextToEditorHtml(aiSuggestion))
+    editorRef.current?.setContent(plainTextToEditorHtml(aiSuggestion))
     setAiSuggestion(null)
   }
 
@@ -512,7 +513,7 @@ const [clientTyping, setClientTyping] = useState(false)
     if (!replyBody.trim()) return; setAiRewriting(true)
     try {
       const r = await fetch('/api/support/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ action: 'rewrite', text: replyBody, style }) })
-      if (r.ok) { const d = await r.json(); if (d.rewritten) { setReplyBody(d.rewritten); setReplyHtml(d.rewritten.replace(/\n/g, '<br/>')); editorRef.current?.setContent(d.rewritten.replace(/\n/g, '<br/>')) } }
+      if (r.ok) { const d = await r.json(); if (d.rewritten) { setReplyBody(d.rewritten); setReplyHtml(plainTextToEditorHtml(d.rewritten)); editorRef.current?.setContent(plainTextToEditorHtml(d.rewritten)) } }
     } catch {} finally { setAiRewriting(false) }
   }
 
@@ -567,25 +568,21 @@ const [clientTyping, setClientTyping] = useState(false)
   }
 
   // #6 — Tags
-  const handleRemoveTag = async (tag: string) => {
-    const newTags = tags.filter((t) => t !== tag)
-    setTags(newTags)
-    if (ticketId) {
-      await fetch(`/api/tickets/${ticketId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ tags: newTags.map((t) => ({ tag: t })) }) }).catch(() => {})
-    }
+  const saveTags = async (next: string[]) => {
+    if (!ticketId) return
+    const previous = tags
+    setTags(next)
+    setTagError(false)
+    const res = await fetch(`/api/tickets/${ticketId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ tags: next }) }).catch(() => null)
+    // Show what is stored, not what was asked for.
+    if (!res?.ok) { setTags(previous); setTagError(true) }
   }
 
-  const handleAddTag = async () => {
-    if (!newTagValue.trim()) { setAddingTag(false); return }
-    const tag = newTagValue.trim()
-    if (tags.includes(tag)) { setAddingTag(false); setNewTagValue(''); return }
-    const newTags = [...tags, tag]
-    setTags(newTags)
+  const handleRemoveTag = (tag: string) => saveTags(tags.filter((t) => t !== tag))
+
+  const handleAddTag = (tag: string) => {
     setAddingTag(false)
-    setNewTagValue('')
-    if (ticketId) {
-      await fetch(`/api/tickets/${ticketId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ tags: newTags.map((t) => ({ tag: t })) }) }).catch(() => {})
-    }
+    if (tag && !tags.includes(tag)) saveTags([...tags, tag])
   }
 
   // ─── RENDER ───
@@ -729,7 +726,10 @@ const [clientTyping, setClientTyping] = useState(false)
                         {msg.isSolution && <span className={s.badge} style={{ background: '#dcfce7', color: '#166534' }}>{t('detail.badgeSolution')}</span>}
                         <span className={s.messageMeta}>
                           {isAdmin && !msg.isInternal && (() => {
-                            const ext = msg as unknown as { emailOpenedAt?: string; emailSentAt?: string }
+                            const ext = msg as unknown as { emailOpenedAt?: string; emailSentAt?: string; emailSentTo?: string }
+                            if (isChannelAddress(ext.emailSentTo || client?.email)) {
+                              return <span style={{ color: '#b45309', cursor: 'help' }} title={t('detail.notSentTitle')}>{t('detail.notSent')}</span>
+                            }
                             if (ext.emailOpenedAt) {
                               const d = new Date(ext.emailOpenedAt).toLocaleString(DATE_LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
                               return <span style={{ color: '#16a34a', cursor: 'help' }} title={`Ouvert le ${d}`}>✓✓ Lu {d}</span>
@@ -780,9 +780,7 @@ const [clientTyping, setClientTyping] = useState(false)
                       )}
                       {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                         <div className={s.attachments}>
-                          {msg.attachments.map((att, i) => {
-                            const file = typeof att.file === 'object' ? att.file : null
-                            if (!file) return null
+                          {attachedFiles(msg.attachments).map((file, i) => {
                             return (file.mimeType || '').startsWith('image/')
                               ? <a key={i} href={file.url || '#'} target="_blank" rel="noopener noreferrer"><img src={file.url || ''} alt={file.filename || t('detail.file')} className={s.attachmentImg} /></a>
                               : <a key={i} href={file.url || '#'} target="_blank" rel="noopener noreferrer" className={s.attachmentFile}>PJ {file.filename || 'Fichier'}</a>
@@ -798,7 +796,7 @@ const [clientTyping, setClientTyping] = useState(false)
                         <button className={`${s.actionIcon} ${s.danger}`} title={t('actions.deleteMessage')} aria-label={t('actions.deleteMessage')} onClick={() => handleDeleteMessage(msg.id)} style={{ fontSize: 11, width: 'auto', padding: '4px 8px' }}>{t('actions.deleteMessage')}</button>
                         {/* #2 — Split modal instead of prompt() */}
                         {features.splitTicket && !msg.isInternal && <button className={s.actionIcon} title={t('actions.extractMessage')} aria-label={t('actions.extractToNewTicket')} onClick={() => { setSplitModal({ messageId: msg.id, preview: msg.body.slice(0, 200) }); setSplitSubject(`Split: ${ticket.subject}`) }} style={{ fontSize: 11, width: 'auto', padding: '4px 8px' }}>{t('actions.extractMessage')}</button>}
-                        {isAdmin && !msg.isInternal && <button className={s.actionIcon} title={t('actions.resendEmail')} aria-label={t('actions.resendEmail')} onClick={() => fetch('/api/support/resend-notification', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ messageId: msg.id }) })} style={{ fontSize: 11, width: 'auto', padding: '4px 8px' }}>{t('actions.resendEmail')}</button>}
+                        {isAdmin && !msg.isInternal && !isChannelAddress(client?.email) && <button className={s.actionIcon} title={t('actions.resendEmail')} aria-label={t('actions.resendEmail')} onClick={() => fetch('/api/support/resend-notification', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ messageId: msg.id }) })} style={{ fontSize: 11, width: 'auto', padding: '4px 8px' }}>{t('actions.resendEmail')}</button>}
                       </div>
                     )}
                   </div>
@@ -867,8 +865,8 @@ const [clientTyping, setClientTyping] = useState(false)
                 onInsert={(block) => {
                   const nb = replyBody ? replyBody + block : block
                   setReplyBody(nb)
-                  setReplyHtml(nb.replace(/\n/g, '<br/>'))
-                  editorRef.current?.setContent(nb.replace(/\n/g, '<br/>'))
+                  setReplyHtml(plainTextToEditorHtml(nb))
+                  editorRef.current?.setContent(plainTextToEditorHtml(nb))
                 }}
               />
               {/* #5 — File upload button */}
@@ -891,7 +889,7 @@ const [clientTyping, setClientTyping] = useState(false)
               {features.canned && cannedResponses.length > 0 && (
                 <select className={s.cannedSelect} aria-label={t('detail.cannedResponses')} onChange={(e) => {
                   const cr = cannedResponses.find((c) => String(c.id) === e.target.value)
-                  if (cr) { let b = cr.body; if (client) { b = b.replace(/\{\{client\.firstName\}\}/g, client.firstName).replace(/\{\{client\.company\}\}/g, client.company) }; setReplyBody(b); setReplyHtml(b.replace(/\n/g, '<br/>')); editorRef.current?.setContent(b.replace(/\n/g, '<br/>')) }
+                  if (cr) { let b = cr.body; if (client) { b = b.replace(/\{\{client\.firstName\}\}/g, client.firstName).replace(/\{\{client\.company\}\}/g, client.company) }; setReplyBody(b); setReplyHtml(plainTextToEditorHtml(b)); editorRef.current?.setContent(plainTextToEditorHtml(b)) }
                   e.target.value = ''
                 }}>
                   <option value="">{t('detail.cannedResponses')}</option>
@@ -1216,25 +1214,30 @@ const [clientTyping, setClientTyping] = useState(false)
             <div className={s.tagsWrap}>
               {tags.map((tag) => (
                 <span key={tag} className={s.tagChip}>
-                  {tag}
+                  {TICKET_TAGS.find((option) => option.value === tag)?.label ?? tag}
                   <button className={s.tagRemove} aria-label={t('detail.removeTag', { tag })} onClick={() => handleRemoveTag(tag)}>&times;</button>
                 </span>
               ))}
               {addingTag ? (
-                <input
+                <select
                   className={s.tagInput}
                   aria-label={t('detail.addTag')}
-                  value={newTagValue}
-                  onChange={(e) => setNewTagValue(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleAddTag(); if (e.key === 'Escape') { setAddingTag(false); setNewTagValue('') } }}
-                  onBlur={handleAddTag}
-                  placeholder={t('detail.tagPlaceholder')}
+                  value=""
+                  onChange={(e) => handleAddTag(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setAddingTag(false) }}
+                  onBlur={() => setAddingTag(false)}
                   autoFocus
-                />
+                >
+                  <option value="">{t('detail.tagPlaceholder')}</option>
+                  {TICKET_TAGS.filter((option) => !tags.includes(option.value)).map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
               ) : (
                 <button className={s.tagAddBtn} onClick={() => setAddingTag(true)} aria-label={t('detail.addTag')}>{t('detail.addTagBtn')}</button>
               )}
             </div>
+            {tagError && <div role="alert" style={{ color: '#dc2626', fontSize: 12, marginTop: 6 }}>{t('detail.tagError')}</div>}
           </div>
 
           {/* ===== BILLING ===== */}

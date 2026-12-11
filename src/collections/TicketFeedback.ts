@@ -2,6 +2,7 @@ import type { CollectionConfig, CollectionAfterChangeHook } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { createAdminNotification } from '../utils/adminNotification'
 import { agentLinkedWhere } from '../utils/teamAccess'
+import { onceCommitted, rollbackHooks } from '../utils/transaction'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -16,12 +17,12 @@ function createAlertOnLowRating(slugs: CollectionSlugs, notificationSlug: string
       const ticketNumber = typeof doc.ticket === 'object' ? doc.ticket?.ticketNumber : undefined
       const ticketLabel = ticketNumber || (ticketId ? `#${ticketId}` : '?')
 
-      await createAdminNotification(req.payload, {
+      await onceCommitted(req, () => createAdminNotification(req.payload, {
         title: `Client mecontent : ${ticketLabel}`,
         message: `Note ${rating}/5${doc.comment ? ` — ${String(doc.comment).slice(0, 200)}` : ''}`,
         type: 'satisfaction',
         link: ticketId ? `/admin/collections/${slugs.tickets}/${ticketId}` : undefined,
-      }, notificationSlug)
+      }, notificationSlug))
     } catch (err) {
       console.error('[support] Failed to alert on low rating:', err)
     }
@@ -48,14 +49,8 @@ export function createTicketFeedbackCollection(slugs: CollectionSlugs, options?:
       defaultColumns: ['ticket', 'rating', 'client', 'submittedFrom', 'createdAt'],
     },
     access: {
-      // Creation is gated by the dedicated endpoint (signed token / portal session).
-      // We accept admins and authenticated support clients here; anonymous creation
-      // must go through the endpoint which uses overrideAccess.
-      create: ({ req }) => {
-        if (req.user?.collection === slugs.users) return true
-        if (req.user?.collection === slugs.supportClients) return true
-        return false
-      },
+      // Clients rate through POST /support/tickets/:id/feedback, which checks the ticket.
+      create: ({ req }) => req.user?.collection === slugs.users,
       // Admins only — keeps feedback private from clients
       read: async ({ req }) => {
         if (req.user?.collection !== slugs.users) return false
@@ -114,6 +109,7 @@ export function createTicketFeedbackCollection(slugs: CollectionSlugs, options?:
       },
     ],
     hooks: {
+      ...rollbackHooks,
       afterChange: [createAlertOnLowRating(slugs, notificationSlug)],
     },
     timestamps: true,

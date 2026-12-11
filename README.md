@@ -4,11 +4,11 @@
 
 [![npm](https://img.shields.io/npm/v/@consilioweb/payload-support.svg)](https://www.npmjs.com/package/@consilioweb/payload-support)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![payload](https://img.shields.io/badge/payload-%5E3.79.1-blue.svg)](https://payloadcms.com)
+[![payload](https://img.shields.io/badge/payload-%5E3.94.2-blue.svg)](https://payloadcms.com)
 
 ## About
 
-`supportPlugin()` turns a Payload 3 admin into a helpdesk: it injects 14 to 28 collections
+`supportPlugin()` turns a Payload 3 admin into a helpdesk: it injects 14 to 29 collections
 (depending on the feature flags), 13 admin views and around 60 REST endpoints covering the whole
 ticket lifecycle — intake, assignment, SLA, replies by email or live chat, resolution, CSAT and
 billing. It is aimed at agencies and product teams who already run Payload and do not want to pay
@@ -21,8 +21,35 @@ ships as a template you copy into your own `app/` directory — see
 
 Built and maintained by [ConsilioWEB](https://consilioweb.fr/services/developpement-web/payload-cms).
 
+## Your `users` collection
+
+Everyone in the staff collection (`userCollectionSlug`, default `users`) is treated as support
+staff. Portal clients are signed-in users too, so a rule such as `({ req }) => Boolean(req.user)` is
+not a staff check. The plugin therefore adds two refusals on top of your own rules for that
+collection:
+
+| Who | `create` / `update` / `delete` / `unlock` | `read` / `readVersions` |
+|---|---|---|
+| `support-clients` account | refused | refused |
+| Visitor (not signed in) | refused | your rule |
+| Anyone else | your rule | your rule |
+
+Where you declare no rule, signed-in accounts keep Payload's usual access, and `unlock` is
+staff-only. Server code using the Local API with `overrideAccess: true` (the default) is unaffected,
+and so is Payload's own `first-register` route: while `users` is empty, it lets a visitor create the
+first account, so create your first admin before exposing the app.
+
+Still yours to check:
+
+- Do not put customers or public sign-ups in the staff collection.
+- If your app has **other** auth collections, restrict `users` to staff in your own rules, for
+  example `({ req }) => req.user?.collection === 'users'`.
+- The same reasoning applies to your other collections, `media` first: "signed in" includes portal
+  clients.
+
 ## Table of Contents
 
+- [Your `users` collection](#your-users-collection)
 - [Features](#features)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
@@ -64,8 +91,7 @@ Built and maintained by [ConsilioWEB](https://consilioweb.fr/services/developpem
   gateway through the same SDK pointed at your own `OLLAMA_API_URL`.
 - **Omnichannel** — inbound and outbound email with open tracking, live chat (SSE in the portal
   widget, polling in the shipped agent console; the portal widget stays hidden until
-  `NEXT_PUBLIC_ENABLE_CHAT_WIDGET=true`), and a normalized inbound webhook for WhatsApp /
-  Messenger.
+  `NEXT_PUBLIC_ENABLE_CHAT_WIDGET=true`), and an inbound-only webhook for your own channel adapter.
 - **Client portal** — password login, email 2FA, Google OAuth, ticket list and detail, FAQ, profile,
   GDPR data export and account deletion. Shipped as a template you copy (see below).
 - **Time tracking and billing** — timer and manual entries, a per-ticket rollup, a time dashboard,
@@ -88,18 +114,13 @@ pnpm add @consilioweb/payload-support
 **Peer dependencies** — all five are required, none is optional:
 
 ```bash
-pnpm add payload@^3.79.1 @payloadcms/next@^3.79.1 next@^15.2.9 react@^19 react-dom@^19
+pnpm add payload@^3.94.2 @payloadcms/next@^3.94.2 next@^16.4.5 react@^19.3.1 react-dom@^19.3.1
 ```
 
-- `payload@^3.79.1` — the floor is a security floor, and it is stated as such rather than
-  dressed up as an API constraint. Below 3.79.1 Payload is vulnerable to a pre-authentication
-  account takeover (GHSA-hp5w-3hxx-vmwf) and to a SQL injection, so a range that admitted those
-  versions — the previous `^3.37.0` did — let an install satisfy this plugin's requirements while
-  remaining exploitable. The API surface allows lower: the Google OAuth endpoint imports `jwtSign`
-  and `getFieldsToSign` from the `payload` barrel, and a missing named export fails the whole
-  `payload.config.ts` rather than just that endpoint, but both have been exported since 3.37 and
-  every symbol this package imports was verified present in 3.79.1. CI builds and tests against
-  3.94.2; the rest of the range from 3.79.1 up is permitted on that verification, not on a test run.
+- `payload@^3.94.2`, `next@^16.4.5`, React `19.0.9` / `19.1.10` / `19.2.9` / `19.3.1` or later in
+  their line: these are security floors, not API constraints. See [Requirements](#requirements) for
+  the advisories behind each one. CI runs the typecheck, the tests and the build twice: on the
+  lockfile and on the lowest declared versions.
 - `@payloadcms/next` and `next` — the 13 admin views are registered unless you pass
   `skipViews: true`, and each imports `DefaultTemplate` from `@payloadcms/next/templates` plus
   `next/navigation` / `next/link` statically. Both are already present in any Payload 3 admin app.
@@ -108,9 +129,9 @@ widget used are inlined as SVG in `src/views/shared/icons.tsx` and `src/portal/i
 Lucide's ISC licence. Nothing to install; if your app already uses `lucide-react` for its own UI,
 it is unaffected.
 
-**AI runtime dependency** — the AI features load `@anthropic-ai/sdk` through a runtime
-`require`/dynamic `import` and it is marked `external` at build time. It is intentionally not a
-dependency of this package, so install it yourself if you use `features.ai`, the chatbot, the
+**AI runtime dependency** — the AI features load `@anthropic-ai/sdk` with a dynamic `import()` and
+it is marked `external` at build time. It is an *optional* peer dependency, so install it yourself if
+you use `features.ai`, the chatbot, the
 autonomous agent, ticket synthesis, client intelligence or the AI conversation import:
 
 ```bash
@@ -146,7 +167,9 @@ pnpm dev
 ```
 
 Open `/admin/support/inbox` for the agent inbox and `/admin/support/settings` to pick the AI
-provider, the sender addresses, the SLA targets and the runtime feature flags.
+provider, the sender addresses, the SLA targets and the runtime feature flags. The SLA delays apply
+to new tickets that no SLA policy matches (`0` sets no deadline); business hours are Monday to Friday,
+9:00-18:00 in the time zone chosen there (`Europe/Paris` by default).
 
 > **The client portal is not a route the plugin mounts.** `/support` returns 404 until you copy the
 > portal template into your own `app/` directory — see
@@ -163,7 +186,7 @@ renders its own `<html>`/`<body>` (lines 13 and 24) as a Next.js **root layout**
 resolved from `node_modules`, so there is no `./portal` export and `plugin.ts` registers no Next
 route — adding one would break at import time in every host app.
 
-The sources are published in the tarball (`files` includes `src`, 36 files), so copy them out of
+The sources are published in the tarball (`files` includes `src`), so copy them out of
 `node_modules` into a route group of your own `app/` directory. Two directories have to be
 renamed on the way in — the shipped names are plain folders, not Next.js route syntax — and
 `layout.tsx` has to sit at the **group** level, because it renders its own `<html>`/`<body>`
@@ -176,7 +199,7 @@ src/app/
     ├── layout.tsx          ← src/portal/layout.tsx      (root layout of the group)
     └── support/
         ├── page.tsx        ← src/portal/page.tsx        → /support
-        ├── login/ register/ forgot-password/ reset-password/
+        ├── login/ forgot-password/ reset-password/
         └── (auth)/         ← src/portal/auth/           (route group: no URL segment)
             ├── layout.tsx  (auth guard + header + chatbot and chat widgets)
             ├── dashboard/ faq/ profile/
@@ -194,7 +217,7 @@ mv support/auth 'support/(auth)'
 mv 'support/(auth)/tickets/detail' 'support/(auth)/tickets/[id]'
 ```
 
-That yields `/support`, `/support/login`, `/support/register`, `/support/forgot-password`,
+That yields `/support`, `/support/login`, `/support/forgot-password`,
 `/support/reset-password` and, behind the auth layout, `/support/dashboard`, `/support/faq`,
 `/support/profile`, `/support/tickets/new` and `/support/tickets/<id>` — exactly the paths the
 plugin's notification emails and the portal's own links point to, so the renames are
@@ -206,7 +229,7 @@ What your app must provide for those pages to work:
 |---|---|
 | The `@payload-config` alias | The authenticated pages call `getPayload({ config })` directly. Standard in a `create-payload-app` project. |
 | **Tailwind CSS** | 29 of the 32 portal components are styled with Tailwind utility classes only. Without Tailwind the portal renders unstyled. |
-| `@payloadcms/richtext-lexical` | `auth/faq/page.tsx` renders knowledge-base entries with `RichText` from `@payloadcms/richtext-lexical/react`. It is **not** a peer dependency of this plugin — add it yourself if you mount the FAQ page. |
+| `@payloadcms/richtext-lexical` | `auth/faq/page.tsx` renders knowledge-base entries with `RichText` from `@payloadcms/richtext-lexical/react`. It is an **optional** peer dependency of this plugin (`^3.94.2`): add it yourself if you mount the FAQ page. |
 | `NEXT_PUBLIC_SERVER_URL` | Email and portal links are built from it. |
 | `NEXT_PUBLIC_SUPPORT_PHONE` | The ticket detail page prints a support phone number; without this variable it prints the placeholder `01 23 45 67 89` to your clients. |
 
@@ -234,8 +257,9 @@ plugin upgrades do not update it. Diff it against
 | `capabilities` | `SupportCapabilities` | — | Host adapters for SMS, inbound email, digests, AI titles/summaries, detailed billing, volunteering, thread cleanup and project suggestions. See [Deployment adapters](#deployment-adapters). |
 | `basePath` | `string` | `'/support'` | Prefix of the admin view routes (`/admin<basePath>/inbox`, …). The conversation-import view is the exception: it is registered at the fixed `/admin/import-conversation`. |
 | `userCollectionSlug` | `string` | `'users'` | The staff/agent auth collection. |
-| `allowedEmailDomains` | `string[]` | — | Restricts Google OAuth **auto-registration** to these domains. Existing accounts are unaffected. |
+| `allowedEmailDomains` | `string[]` | — | Domains for which Google sign-in may **create** an account. Unset or empty: it creates none. Existing accounts sign in either way. |
 | `collectionSlugs` | `object` | see [Collections](#collections) | Per-collection slug overrides. |
+| `attachments` | `{ staticDir?, mimeTypes? }` | `private/ticket-attachments`, documents, images, video, zip | Storage of the plugin's `ticket-attachments` collection. See [Attachments](#attachments). |
 | `notificationSlug` | `string` | `'admin-notifications'` | Collection the plugin writes admin notifications to. |
 | `conversationComponent` | `string` | `'@consilioweb/payload-support/components/TicketConversation'` | Import path of the conversation UI field rendered on a ticket. |
 | `projectCollectionSlug` | `string` | — | When set, adds a `project` relationship to tickets (and enables per-project billing). |
@@ -251,7 +275,7 @@ do not configure them and wonder why nothing changes:
 
 | Option | What actually decides | Where to set it |
 |---|---|---|
-| `ai` (`AIProviderConfig`) | `settings.ai.provider` / `settings.ai.model` | Admin → Support → Settings, or `POST /api/support/settings`. Defaults to `anthropic` / `claude-haiku-4-5-20251001`. |
+| `ai` (`AIProviderConfig`) | `settings.ai.provider` / `settings.ai.model` | Admin → Support → Settings, or `POST /api/support/settings`. Defaults to `anthropic` / `claude-haiku-4-5`. |
 | `email` (`EmailConfig`) | `settings.email.*`, falling back to `SUPPORT_EMAIL` / `SUPPORT_REPLY_TO` | Same settings view, or the environment. |
 | `locale` | The per-user preference | `GET`/`POST /api/support/user-prefs` (defaults to `fr`). |
 | `navGroup` | — | Nowhere: each collection hard-codes its own `admin.group`. 20 sit under `Support`, three under `Gestion` (`canned-responses`, `ticket-activity-log`, `time-entries`), and `support-counters` / `support-rate-limits` declare none — they are `hidden` anyway. |
@@ -328,7 +352,7 @@ Two flags are projections, deliberately not stored twice: `features.autoClose` m
 | `NEXT_PUBLIC_SERVER_URL` | yes | Public URL used to build every email and portal link. |
 | `CRON_SECRET` | for the cron endpoints | Expected value of the `x-cron-secret` header. |
 | `ANTHROPIC_API_KEY` | with the `anthropic` provider | Anthropic API key. |
-| `OLLAMA_API_URL` | with the `ollama` provider | Base URL of your own AI gateway, used as the SDK `baseURL`. **Mandatory** — there is no default host, and the AI paths throw `500 "provider 'ollama' requires OLLAMA_API_URL"` rather than sending ticket content anywhere you did not choose. |
+| `OLLAMA_API_URL` | with the `ollama` provider | Base URL of your own AI gateway, used as the SDK `baseURL` — without a trailing `/v1`, which the SDK adds itself. **Mandatory** — there is no default host, and the AI paths throw `500 "provider 'ollama' requires OLLAMA_API_URL"` rather than sending ticket content anywhere you did not choose. |
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | for portal OAuth | Google sign-in on the portal. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | for Web Push | Generate with `npx web-push generate-vapid-keys`. |
 | `VAPID_SUBJECT` | optional | Push contact (`mailto:` or URL). Defaults to `mailto:support@example.com`. |
@@ -337,8 +361,6 @@ Two flags are projections, deliberately not stored twice: `features.autoClose` m
 | `SUPPORT_TEAM_SCOPING` | optional | `1` or `true` to scope agents to their own team's tickets, their messages and most records attached to them (team-less tickets stay shared). Not every collection, action or aggregate is scoped: use it to organise work between trusted staff, not to isolate them from each other. |
 | `SUPPORT_WEBHOOK_SECRET` | for machine imports | Expected value of the `x-webhook-secret` header on `POST /api/support/import-conversation`. |
 | `CHANNELS_WEBHOOK_SECRET` | for social channels | Expected value of the `x-channel-secret` header on `POST /api/support/channels/webhook`. |
-| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_ID` | for WhatsApp replies | Outbound WhatsApp credentials. |
-| `MESSENGER_PAGE_TOKEN` | for Messenger replies | Outbound Messenger page token. |
 | `CONTACT_EMAIL` | optional | Address treated as "the admin" when importing an existing email conversation. |
 | `NEXT_PUBLIC_ENABLE_CHAT_WIDGET` | to show the portal chat widget | `'true'` mounts the floating live-chat widget in the portal `(auth)` layout. Anything else — including leaving it unset — makes `ChatWidget` return `null`, so `features.chat: true` on its own displays nothing to clients. |
 | `NEXT_PUBLIC_SUPPORT_PHONE` | for the portal ticket page | Support phone number shown on the portal ticket detail page. Set it: the fallback is the placeholder `01 23 45 67 89`. |
@@ -369,7 +391,8 @@ curl -X POST https://your-app/api/support/process-digests -H "x-cron-secret: $CR
 (`ticket_created`, `ticket_updated` or `ticket_status_changed`), a match mode (`all` / `any`), a list
 of conditions (field, `equals` / `not_equals` / `contains`, value) and a list of actions
 (`set_status`, `set_priority`, `set_category`, `assign`, `add_tag`). For example: trigger
-`ticket_created`, condition `category equals bug`, action `set_priority = urgent`.
+`ticket_created`, condition `category equals bug`, action `set_priority = urgent`. The value of
+`assign` is the integer id of the agent.
 
 ## Database and updates
 
@@ -396,6 +419,7 @@ schema change like any other: generate a migration and run it, in the same deplo
 |---|---|
 | `retention` (when you pass it) | Payload's own `payload-jobs` collection and `payload-jobs-stats` global — **only if your app had no jobs at all**. Declaring a task is what turns Payload's queue on, and that is why the option is opt-in: a support plugin has no business adding two tables to every install. Leave it unset and purge from your own cron against the admin endpoint instead. |
 | `rateLimitStore: 'payload'` | `support-rate-limits` |
+| `collectionSlugs.media` (your own attachment collection) | removes `ticket-attachments` |
 | `features.authLogs` | `auth-logs` |
 | `features.timeTracking` | `time-entries` |
 | `features.emailTracking` | `email-logs` |
@@ -411,6 +435,58 @@ schema change like any other: generate a migration and run it, in the same deplo
 Turning a flag **off** does not drop the table; the collection simply stops being registered, and
 its rows become unreachable through Payload while still occupying the database. Drop it explicitly
 if that is what you want — see [Uninstall](#uninstall).
+
+### Deleting and merging
+
+Deleting a ticket also deletes its messages, time entries, history, ratings, surveys, reply drafts
+and collaborators. Merging two tickets moves those rows to the target before the source is deleted
+(a collaborator already on the target keeps that row only). Because a ticket holds a single rating
+and a single survey, a merge where both tickets have one is refused with `409`: delete one first
+(surveys are hidden in the admin panel, so delete a survey through the REST API).
+The target's total time is the sum of the time entries it ends up with; when time tracking is off,
+the two stored totals are added up instead. With time tracking on, a stored total that no entry
+explains is not carried over. The source ticket's own fields (subject, billing
+amount and payment status among them) go with it.
+Merging two clients moves what names the source client, then deletes it. Two things are removed
+rather than moved: its AI summary (the target's is rebuilt) and an invitation to a ticket the target
+is already invited to.
+
+**These operations are all or nothing only when your database has transactions on.** The Postgres
+adapter has them by default. **The SQLite adapter does not** unless you pass `transactionOptions`:
+without it a merge is not atomic, and neither is a deletion. A failure halfway leaves part of the
+rows moved or deleted. The record being merged away is deleted last, and only once nothing points
+at it, and a ticket merge moves the messages after everything else. Once the cause of the failure is
+gone, run the merge again to finish it.
+
+The bulk delete is not covered, and the admin list uses it even for a **single** ticked ticket:
+Payload runs it as one operation that carries on past a failing ticket, so that ticket may lose part
+of its rows. Delete from the ticket's own page to get the all-or-nothing behaviour.
+
+## Attachments
+
+Files of ticket messages and pending emails live in the plugin's `ticket-attachments` collection.
+A message references them in `attachments[].uploads` (an array of ids). `attachments[].file` still
+points at your `media` collection and holds what was written by earlier versions.
+
+- Files are served by `/api/ticket-attachments/file/<name>`, which checks access. Keep
+  `attachments.staticDir` outside `public/`, on a persistent disk, in your backups and out of what a
+  deploy overwrites. With a storage adapter (S3 and the like), add `ticket-attachments` to it and
+  keep its access control on.
+- A portal account can only attach files it uploaded.
+- SVG and HTML are refused by default; change the list with `attachments.mimeTypes`.
+- An agent's reply email says that files are attached; they are opened from the portal.
+- The ticket transfer email lists the files as links that need a session: an outside recipient
+  cannot open them.
+- Server code of yours that stores incoming files (an inbound email adapter) should upload them to
+  `ticket-attachments` too.
+
+**Bringing your own collection.** Set `collectionSlugs: { media: 'your-collection' }` and
+`ticket-attachments` is not registered: rows keep using `attachments[].file`. Your collection needs
+a `client` relationship to `support-clients`, set by your server on upload, otherwise portal
+accounts cannot attach anything and account deletion removes no file. Its access rules are yours.
+
+Images pasted **inside** the text of a message are not attachments: they are still uploaded to
+`media` and referenced by URL.
 
 ## Deployment adapters
 
@@ -444,7 +520,7 @@ supportPlugin({
 |---|---|---|
 | `sms` | `{ adapter, buildMessage? }` | Sends an SMS alongside the client notification. |
 | `digests` | `boolean` | **Inert** — no code reads it. `notification-queue` and `POST /api/support/process-digests` are registered unconditionally. |
-| `inboundEmail` | `{ handle, secret?, secretHeader? }` | Registers `POST /api/support-webhook/inbound-email`, validated and rate-limited by the plugin. |
+| `inboundEmail` | `{ handle, secret?, secretHeader? }` | Registers `POST /api/support-webhook/inbound-email`, validated and rate-limited by the plugin. Client emails invite a reply by email only when it is set. |
 | `aiTitles` | `{ generate }` | Registers `POST /api/support/ticket-title` and `POST /api/support/generate-missing-titles`, and adds the title fields on clients. |
 | `aiSummaries` | `{ generate }` | Overrides the default resolved-ticket synthesis generator. |
 | `detailedBilling` | `boolean` | Adds the billing-line fields and their invoicing state. |
@@ -548,6 +624,7 @@ to stay enabled for the endpoint to be registered.
 | `POST` | `/support/import-conversation` | staff, or `x-webhook-secret` | — | Import an existing email thread as a ticket. |
 | `GET`/`POST` | `/support/typing` | authenticated | `collisionDetection` | Typing indicator. |
 | `GET`/`POST` | `/support/presence` | staff | `collisionDetection` | Who is looking at this ticket. |
+| `POST` | `/support/mark-read` | staff | — | Records that staff read a ticket, without changing its `updatedAt`. |
 | `GET`/`POST` | `/support/signature` | staff | `signatures` | Per-agent email signature. |
 | `GET`/`POST` | `/support/user-prefs` | staff | — | Per-user locale and signature. |
 
@@ -556,11 +633,12 @@ to stay enabled for the endpoint to be registered.
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | `POST` | `/support/login` | public, rate-limited | Portal password login. Sets an `HttpOnly` cookie; the JWT is never returned in JSON. |
-| `POST` | `/support/2fa` | public, rate-limited | Email second factor. **Both** `action: 'send'` and `action: 'verify'` require the short-lived `challenge` returned by `/support/login` (or by the Google callback) alongside `requires2FA`; without it, an anonymous caller who merely knew an address could burn the victim's send quota *or* their 5 verification attempts and lock them out of the only route that clears the 2FA gate. Every accepted `send` returns a refreshed `challenge` — keep the latest one and pass it to `verify` along with the code. |
-| `POST` | `/support/oauth/google` | public | Google sign-in, optionally restricted by `allowedEmailDomains`. |
+| `POST` | `/support/2fa` | public, rate-limited | Email second factor. **Both** `action: 'send'` and `action: 'verify'` require the short-lived `challenge` returned by `/support/login` (or by the Google callback) alongside `requires2FA`; without it, an anonymous caller who merely knew an address could burn the victim's send quota *or* their 5 verification attempts and lock them out of the only route that clears the 2FA gate. Every accepted `send` returns a refreshed `challenge` — keep the latest one and pass it to `verify` along with the code. A successful `verify` also sets an `HttpOnly` `support-2fa` cookie (5 minutes, single use): the login that follows must carry it, so call `verify` and the login from the same browser (`credentials: 'include'` on a cross-origin fetch, forwarded cookies from your own server code). |
+| `GET`/`POST` | `/support/oauth/google` | public | Google sign-in: `GET ?action=login` redirects to Google, which redirects back here (declare this URL as the redirect URI). An unknown address gets an account only if its domain is in `allowedEmailDomains`. Accounts with 2FA are sent to the password form. Needs Payload ≥ 3.94 (3.94.2 as of 7.0.0): earlier versions ignore the session cookie on the redirect back from Google, and the user lands on the login page. |
 | `GET` | `/support/email-stats` | **staff**, rate-limited | Email pipeline aggregate. Was reachable by any authenticated session before 3.0.1. |
 | `GET` | `/support/export-data` | client | GDPR data export. |
 | `POST` | `/support/delete-account` | client | GDPR right to erasure. |
+| `GET` | `/support/attachment-target` | staff, client | Collection and row field the upload forms use. |
 | `POST` | `/support/merge-clients` | staff | Merge two client records. |
 
 **Google OAuth, CSRF state.** `{ "action": "login" }` now answers with a `Set-Cookie:
@@ -571,6 +649,10 @@ non-browser caller could simply send twice. If you wrote your own Google button,
 from the callback payload and let the browser carry the cookie (`credentials: 'include'` on a
 cross-origin fetch). The callback also enforces 2FA: an account with `twoFactorEnabled` gets
 `{ requires2FA: true }` and no token, exactly like `/support/login`.
+
+**Portal accounts.** `POST /support-clients/first-register` answers 403. Accounts are created by
+staff, by Google sign-in, by a ticket owner inviting a collaborator, by the conversation import and
+channel webhooks, or by your own server code. The `email` of an account is changed by staff only.
 
 ### AI
 
@@ -622,11 +704,11 @@ await fetch('/api/support/ai-agent', {
 | `GET`/`POST` | `/support/round-robin-config` | staff | `roundRobin` | Read and toggle round-robin assignment. |
 | `GET` | `/support/push/vapid-public-key` | public | — | VAPID public key for the browser subscription. |
 | `POST` | `/support/push/subscribe` | staff | — | Register an agent's push subscription. The `endpoint` must be an `https://` URL on a public host — private, loopback and link-local targets are refused with 400 (SSRF), at write time and again at send time. |
-| `GET` | `/support/auto-close` | `x-cron-secret` | `autoClose` | Remind, then close, inactive tickets. |
+| `GET` | `/support/auto-close` | `x-cron-secret` | `autoClose` | Remind, then close, inactive tickets. WhatsApp and Messenger contacts are skipped: no reminder can reach them. |
 | `POST` | `/support/process-snooze` | `x-cron-secret` | `snooze` | Wake snoozed tickets. |
 | `POST` | `/support/process-scheduled` | `x-cron-secret` | `scheduledReplies` | Release scheduled replies. |
 | `POST` | `/support/process-digests` | `x-cron-secret` | — | Send the daily or weekly digests. |
-| `POST` | `/support/channels/webhook` | `x-channel-secret` | — | Normalized inbound WhatsApp / Messenger webhook. |
+| `POST` | `/support/channels/webhook` | `x-channel-secret` | — | Inbound-only channel webhook. Agent replies are not delivered back, no email is sent to the contact, and the ticket views show them as not sent. |
 | `POST` | `/support-webhook/inbound-email` | configured secret header | `capabilities.inboundEmail` | Inbound email, validated and bounded by the plugin. |
 | `POST` | `/support/suggest-projects` | staff | `capabilities.projectSuggestions` | Deployment-specific project suggestions. |
 | `POST` | `/support/ticket-title` | staff | `capabilities.aiTitles` | Generate a short display title for one ticket. |
@@ -672,18 +754,12 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 
 "Staff" is `userCollectionSlug` (default `users`), "client" is a `support-clients` user.
 
-`collectionSlugs` accepts 22 keys: `tickets`, `ticketMessages`, `supportClients`, `timeEntries`,
+`collectionSlugs` accepts 24 keys: `tickets`, `ticketMessages`, `supportClients`, `timeEntries`,
 `cannedResponses`, `ticketActivityLog`, `satisfactionSurveys`, `knowledgeBase`, `chatMessages`,
 `pendingEmails`, `emailLogs`, `authLogs`, `webhookEndpoints`, `slaPolicies`, `macros`,
-`ticketStatuses`, `ticketFeedback`, `rateLimits`, `counters`, `mcpKeys`, `mcpAuditLogs` and
-`replyDrafts`. Three caveats:
+`ticketStatuses`, `ticketFeedback`, `rateLimits`, `counters`, `mcpKeys`, `mcpAuditLogs`,
+`replyDrafts`, `media` and `attachments` (see [Attachments](#attachments)). Two caveats:
 
-- **`media` has no key, and it is the blocking one.** The internal `CollectionSlugs` type carries a
-  `media` slug (default `media`) and uses it as the `relationTo` of the attachment fields on
-  `ticket-messages` and `pending-emails`, but `collectionSlugs` exposes no way to set it. If your
-  uploads collection is named anything else, Payload throws `InvalidFieldRelationship` at config
-  sanitisation and the whole `payload.config.ts` fails to build. Your uploads collection has to be
-  named `media`.
 - Three slugs are genuinely fixed: `ticketFeedback` is accepted but ignored, and
   `ticket-collaborators` and `client-summaries` have no key at all — those three files write their
   own `slug:` as a literal.
@@ -693,14 +769,15 @@ renamed or deactivated, and `lastStatus: 0` is still recorded on it so a dead en
 
 | Slug | Injected | Role | Read | Write |
 |---|---|---|---|---|
-| `tickets` | always | The tickets themselves | staff; clients see the tickets they own or collaborate on | staff; a client create keeps only `subject`, `category`, `priority`, `project` |
-| `ticket-messages` | always | Conversation, internal notes, scheduled replies | staff; clients see non-internal, already-sent messages of their tickets | staff; clients only on an accessible ticket, and may edit only their own messages |
-| `support-clients` | always | Portal auth collection (2FA, OAuth, notification preferences) | staff; a client reads their own row | staff; a client updates their own row minus `tier`, `accountManager`, `opportunities`, `notes`, `googleId` and the 2FA internals |
+| `tickets` | always | The tickets themselves | staff; clients see the tickets they own or collaborate on, without billing amounts or the AI summary | staff; a client create keeps only `subject`, `category`, `priority`, `project` |
+| `ticket-attachments` | unless `collectionSlugs.media` | Files of the messages, stored outside `public/` | staff; a client reads what they uploaded and what a message they can read carries | staff and clients create; update and delete are staff only |
+| `ticket-messages` | always | Conversation, internal notes, scheduled replies | staff; clients see non-internal, already-sent messages of their tickets | staff; clients only on an accessible ticket; they may only edit, withdraw or mark as solution their own messages |
+| `support-clients` | always | Portal auth collection (2FA, OAuth, notification preferences) | staff; a client reads their own row | staff; a client updates their own row minus `email`, `tier`, `accountManager`, `opportunities`, `notes`, `googleId` and the 2FA internals |
 | `ticket-collaborators` | always | Extra clients invited on a ticket — source of truth for client read scope | staff and the invited client | staff only (`update` denied to everyone); the invite endpoint writes with `overrideAccess`. **Fixed slug.** |
 | `ticket-activity-log` | always | Append-only audit trail | staff; clients on their own tickets | nobody — hooks only (`create`/`update` denied) |
 | `canned-responses` | always | Quick reply templates | staff | staff |
-| `satisfaction-surveys` | always | CSAT after resolution | staff and the surveyed client | immutable once submitted |
-| `ticket-feedback` | always | Portal rating and comment | staff and the author | immutable once submitted. **Fixed slug.** |
+| `satisfaction-surveys` | always | CSAT after resolution | staff and the surveyed client | staff; the ticket owner through `/support/satisfaction`. Immutable once submitted |
+| `ticket-feedback` | always | Portal rating and comment | staff | staff; the ticket owner through `/support/tickets/:id/feedback`. Immutable once submitted. **Fixed slug.** |
 | `knowledge-base` | always | FAQ and chatbot corpus | staff; published entries publicly | staff |
 | `notification-queue` | always | Digest queue | staff | hooks only |
 | `automation-rules` | always | Event → conditions → actions | staff | staff |
@@ -742,20 +819,23 @@ import type { SupportPluginConfig, SupportFeatures } from '@consilioweb/payload-
 
 ## Requirements
 
-| Requirement | Range | Source |
+| Requirement | Range | Why this floor |
 |---|---|---|
-| Node.js | `>=20.9.0` | `engines.node` |
-| Payload | `^3.79.1` | `peerDependencies.payload` |
-| `@payloadcms/next` | `^3.79.1` | `peerDependencies` |
-| Next.js | `^15.2.9 \|\| ^16.0.0` | `peerDependencies` |
-| React / React DOM | `^19.0.0` | `peerDependencies` |
-| `@anthropic-ai/sdk` | any recent version | Runtime-only, install it yourself if you use the AI features |
-| `@payloadcms/richtext-lexical` | any 3.x | Only if you mount the portal FAQ page |
+| Node.js | `^22.24.0 \|\| ^24.24.0 \|\| >=26.15.0` | Node.js security releases of 9 December 2026 ([22.24.0](https://github.com/nodejs/node/releases/tag/v22.24.0), [24.24.0](https://github.com/nodejs/node/releases/tag/v24.24.0), [26.15.0](https://github.com/nodejs/node/releases/tag/v26.15.0)) |
+| Payload | `^3.94.2` | [3.94.2](https://github.com/payloadcms/payload/releases/tag/v3.94.2) security release (GHSA-2fff-q58h-cwj3 among others) and the ones before it |
+| `@payloadcms/next` | `^3.94.2` | Same version as `payload` |
+| Next.js | `^16.4.5` | GHSA-2464-fhr4-w9xw (critical) and GHSA-pc58-hwjq-p385, among others |
+| React / React DOM | `~19.0.9 \|\| ~19.1.10 \|\| ~19.2.9 \|\| ^19.3.1` | GHSA-xqc2-xf4c-x3h3 (critical, `react-server-dom-*`, matched to the React version); same range as Payload 3.94 |
+| `@payloadcms/richtext-lexical` | `^3.94.2` | Optional: only if you mount the portal FAQ page |
+| `@anthropic-ai/sdk` | `>=0.91.1 <2` (optional) | Install it yourself if you use the AI features |
 
-Installing on Node 18, React 18, Next 14 or Payload < 3.79.1 warns, and fails outright under
-`engine-strict` or a strict peer resolver. Payload below 3.79.1 is additionally vulnerable to a
-pre-authentication account takeover (GHSA-hp5w-3hxx-vmwf) and to a SQL injection: upgrade rather
-than force the install.
+An install below these ranges warns, or fails under `engine-strict` or a strict peer resolver (npm
+refuses a peer conflict by default). Upgrade rather than force it. Next.js 15 is no longer accepted,
+although Payload itself still accepts 15.2 to 15.4: those lines have no fix for the critical
+advisories.
+
+These floors cover the packages listed above, as of 10 December 2026, not their own dependencies:
+Payload pins some of them (`undici`, for one). Run your package manager's audit on your site.
 
 ## Security
 
@@ -766,7 +846,7 @@ than force the install.
   closed on an empty set. Client writes are validated against that same set.
 - **Allow-listed client writes** — a client-initiated ticket create keeps only `subject`, `category`,
   `priority` and `project`; `client`, `status` and `source` are forced. A client updating their own
-  profile cannot touch `tier`, `accountManager`, `opportunities`, `notes`, `googleId` or the 2FA
+  profile cannot touch `email`, `tier`, `accountManager`, `opportunities`, `notes`, `googleId` or the 2FA
   internals.
 - **Cookie-only portal JWTs** — `HttpOnly`, `SameSite=Lax`, `Path=/`, 2 h max age, and `Secure`
   outside development. Login, OAuth and 2FA responses never return the token in JSON.
@@ -804,7 +884,7 @@ Email **contact@consilioweb.fr** instead of opening a public issue.
 ### Best practices
 
 - Set a strong `PAYLOAD_SECRET` and a real `CRON_SECRET`.
-- Restrict read access on your `media` collection to the ticket owner.
+- Review who can read your `media` collection: images pasted inside messages are stored there.
 - Put the app behind a trusted proxy so `x-forwarded-for` is meaningful.
 - Rotate every webhook endpoint secret that existed before 3.0.0 — the legacy transport sent it in
   clear on every delivery.
@@ -830,7 +910,7 @@ of it. This section is what you need to fill in your record of processing activi
 
 ### What the plugin stores
 
-It registers **up to 28 collections** (14 always, 14 behind a feature flag — see
+It registers **up to 29 collections** (14 always, 15 behind a flag or an option — see
 [Options that change the schema](#options-that-change-the-schema)). The ones holding personal data:
 
 | Collection | Personal data it holds |
@@ -838,6 +918,7 @@ It registers **up to 28 collections** (14 always, 14 behind a feature flag — s
 | `support-clients` | Identity, email, phone, company, hashed password, Google id, 2FA state, notification preferences |
 | `tickets` | Subject and description written by the client, assignment, billing amounts |
 | `ticket-messages` | Full conversation, internal notes, attachments, sender addresses |
+| `ticket-attachments` | The attached files and who uploaded them |
 | `ticket-collaborators` | Email of every invited person, whether or not they have an account |
 | `ticket-activity-log` | Who did what and when, on every ticket |
 | `satisfaction-surveys`, `ticket-feedback` | Rating and free-text comment, attributed |
@@ -854,9 +935,9 @@ It registers **up to 28 collections** (14 always, 14 behind a feature flag — s
 
 Two things live **outside** those collections:
 
-- **Attachments are stored in your own `media` collection**, because that is the `relationTo` of the
-  attachment fields on `ticket-messages` and `pending-emails`. They are not the plugin's to manage,
-  but `POST /support/delete-account` does delete the files attached to a deleted client's tickets.
+- **Files written before the `ticket-attachments` collection** stay in your `media` collection,
+  including after [copying them](#upgrading-from-6x). Account deletion cannot tell who uploaded
+  them and leaves them there (it logs how many): review and remove them yourself.
 - **Three `payload-preferences` keys** are written by the plugin: `support-settings` (instance
   settings), `support-user-prefs-<userId>` (one row per agent) and `support-round-robin` (assignment
   cursor). None of them holds client data, but the per-agent key carries a staff account id.
@@ -910,7 +991,7 @@ turn the pixel — and the `email-logs` collection — off entirely.
 | Right | Endpoint |
 |---|---|
 | Access (art. 15) and portability (art. 20) | `GET /support/export-data`. The JSON is split in two: `providedByYou` (art. 20) and `derivedData` (art. 15 — the AI client summary, which portability does not cover). |
-| Erasure (art. 17) | `POST /support/delete-account`. Deletes the account and every row above that names it, plus the attachments on its tickets, in a single transaction. |
+| Erasure (art. 17) | `POST /support/delete-account`. Deletes the account and every row above that names it, plus the files of `ticket-attachments` that it uploaded or received and that no other message uses, in a single transaction when the database has them on (see [Deleting and merging](#deleting-and-merging)). |
 
 ### Uninstall
 
@@ -924,14 +1005,14 @@ npx support-uninstall --confirm --keep-data   # only removes the payload-prefere
 ```
 
 The script deletes rows, not tables: run `payload migrate:create` after it and apply the migration
-to drop the now-unused tables. It never touches your `media` collection — attachments uploaded
-through the support desk are indistinguishable from your other uploads once the messages are gone,
-so it lists them as a manual decision instead of guessing.
+to drop the now-unused tables. It deletes the rows of `ticket-attachments` and their files, and
+never touches your `media` collection — older attachments and pasted images there are
+indistinguishable from your other uploads, so it lists them as a manual decision instead of guessing.
 
 ## Troubleshooting
 
 **`useServerFunctions must be used within ServerFunctionsProvider`** — align every `@payloadcms/*`
-package on the same version, 3.75 or later.
+package on the same version, 3.94.2 or later.
 
 **`SQLITE_BUSY` / database is locked during seed** — make the seed sequential (no `Promise.all` on
 inserts) and add `busyTimeout: 10000` to the SQLite adapter.
@@ -946,21 +1027,31 @@ development (`payload migrate:create`) and run `payload migrate` on the target, 
 database that was previously dev-pushed without reading the data-loss warning
 `@payloadcms/drizzle` prints. See [Database and updates](#database-and-updates).
 
-**`Cannot find module '@anthropic-ai/sdk'`** — install it in your app; the plugin does not bundle or
-declare it.
+**`Cannot load '@anthropic-ai/sdk'`** — install it in your app; the plugin does not bundle it. A
+Next build without it succeeds with a "Module not found" warning.
 
 **`ERR_REQUIRE_ESM` on `@consilioweb/payload-support/views`** — that subpath is ESM-only since 3.0.0.
 
 ## FAQ
 
-**Which databases are supported?** — built and tested on SQLite (`@payloadcms/db-sqlite`) with a
-sequential seed and `busyTimeout`. It works with any Payload adapter, but the indexes and queries
-were validated on SQLite.
+**Which databases are supported?** — SQLite (`@payloadcms/db-sqlite`) and Postgres
+(`@payloadcms/db-postgres`), with the default integer ids. MongoDB and UUID ids are not supported.
+On SQLite, seed sequentially and set `busyTimeout`. SQLite transactions (`transactionOptions`) are
+not recommended in production: requests that write at the same time can be refused (`SQLITE_BUSY`)
+or lose a write without an error.
+
+On a transactional database, an operation whose transaction gets rolled back by a failing nested
+write returns an error. Two limits: in a bulk update or delete, a document still being written at
+that moment (a slow hook of yours, for instance) can be saved outside the transaction, so check the
+records after such an error; and the Payload SQL adapters do not report a failed `COMMIT`, so the
+request then succeeds, and its emails go out, although nothing was stored.
 
 **Do I need an external AI service?** — no. The AI features are optional, and `provider: 'ollama'`
 points the SDK at the `OLLAMA_API_URL` you choose, so no ticket content has to leave your
 infrastructure. `provider: 'openai'` and `provider: 'custom'` are accepted by the `AIProviderConfig`
-type but not implemented: at runtime everything that is not `ollama` goes to Anthropic.
+type but not implemented: with any provider other than `anthropic` or `ollama`, no AI call is made.
+`features.ai: false`, in the plugin options or in the settings, switches every AI call off, the
+`aiTitles` and `aiSummaries` host generators included.
 
 **Is TypeScript supported?** — yes, strict, with the business types exported
 (`SupportPluginConfig`, `SupportFeatures`, `TicketData`, …). All four export subpaths ship
@@ -973,6 +1064,69 @@ its own and cannot: `payload migrate` only ever reads your application's migrati
 [Database and updates](#database-and-updates).
 
 ## Upgrading
+
+### 6.x → 7.0
+
+#### Raised version floors
+
+1. Upgrade Node.js, Payload, every `@payloadcms/*` package, Next.js and React to the ranges in
+   [Requirements](#requirements). A site on Next.js 15 has to move to Next.js 16 first.
+2. If you come from a Payload version below 3.90.0, read its
+   [release notes](https://github.com/payloadcms/payload/releases/tag/v3.90.0), then, on a relational
+   database, back it up and run:
+
+   ```bash
+   pnpm payload generate:types
+   pnpm payload migrate:create payload-3-90
+   pnpm payload migrate
+   ```
+
+#### SQLite: accounts hit by the two-step 500
+
+Up to 6.1.0, entering a two-step sign-in code (or an expired one) on SQLite answered 500 and left an
+empty string in `two_factor_expiry`. Upgrading stops new occurrences but does not repair those rows:
+the account cannot sign in or reset its password, and the client list in the admin answers 500.
+
+Check first, read-only (the table follows your `support-clients` slug):
+
+```sh
+sqlite3 -readonly path/to/your.db "SELECT COUNT(*) FROM support_clients WHERE two_factor_expiry = '';"
+```
+
+If the count is not `0`, back up the database, then run:
+
+```sql
+UPDATE support_clients SET two_factor_expiry = NULL WHERE two_factor_expiry = '';
+```
+
+#### Attachments move to a private collection
+
+Attachments move to a private collection, `ticket-attachments`. Nothing to do about the schema if
+you already set `collectionSlugs.media` to a collection of your own (see [Attachments](#attachments)
+for what it now needs).
+
+1. **Back up the database and the media folder.**
+2. Generate and run a migration (`payload migrate:create`, then `payload migrate`). In development
+   with `push` on SQLite, the first restarts may stop with `index … already exists`: restart until
+   it boots, rows are kept.
+3. Add the folder `private/ticket-attachments` to your persistent storage and your `.gitignore`.
+4. Update your copy of the portal (`TicketReplyForm.tsx`, the new-ticket and ticket pages, and the
+   new `attachmentUpload.ts`). Code of yours that sends `attachments: [{ file }]` as a portal
+   account is now refused: upload to `ticket-attachments` and send `[{ uploads: [id] }]`. Code that
+   reads `attachments[].file` must read `uploads` too.
+5. Copy the existing attachments. Dry run first; nothing is ever deleted:
+
+```bash
+npx payload run node_modules/@consilioweb/payload-support/scripts/copy-attachments.mjs
+npx payload run node_modules/@consilioweb/payload-support/scripts/copy-attachments.mjs -- --apply
+```
+
+The old files and references stay in `media`. Files kept on remote storage are not read by this
+script: they are reported as failed.
+
+**SLA and emails.** The delays of the Settings screen now apply to new tickets without a policy, and
+business hours follow the configured time zone: check both before upgrading. If you handle inbound
+email without `capabilities.inboundEmail`, client emails stop inviting a reply by email.
 
 ### 5.x → 6.0
 
@@ -1099,7 +1253,7 @@ If this plugin saves you time, consider [buying me a coffee](https://buymeacoffe
 MIT — see [LICENSE](LICENSE).
 
 **Runtime dependencies.** The package has exactly three, declared in `package.json`: `pdfkit`
-(^0.19.1, MIT), `sanitize-html` (^2.17.7, MIT) and `web-push` (^3.6.7, **MPL-2.0**). MPL-2.0 is the
+(^0.19.1, MIT), `sanitize-html` (^2.18.2, MIT) and `web-push` (^3.6.7, **MPL-2.0**). MPL-2.0 is the
 only reciprocal licence in that set, and its copyleft is per **file**, not per work: §3.3 lets a
 Larger Work be distributed under other terms. `payload-support` neither modifies nor bundles
 `web-push` — it imports it as an external dependency, which you can check in `dist/index.js:5` and

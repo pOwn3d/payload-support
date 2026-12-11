@@ -6,6 +6,8 @@ import { dbFindByID } from '../utils/db'
 import type { SupportCapabilities } from '../types'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { agentCanSeeTicket } from '../utils/teamAccess'
+import { aiDisabledResponse, isAiEnabled } from '../utils/aiProvider'
+import { readSupportSettings } from '../utils/readSettings'
 
 /**
  * POST /api/support/ticket-synthesis?ticketId=X[&force=true]
@@ -68,6 +70,8 @@ export function createTicketSynthesisEndpoint(
             })
           }
         }
+
+        if (!isAiEnabled(payload, await readSupportSettings(payload))) return aiDisabledResponse()
 
         const result = generator
           ? await generator.generate(payload, ticketId)

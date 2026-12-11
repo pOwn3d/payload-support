@@ -32,10 +32,16 @@ import {
   createSupportMcpKeysCollection,
   createSupportMcpAuditLogsCollection,
   createSupportReplyDraftsCollection,
+  createTicketAttachmentsCollection,
 } from './collections'
 import { PayloadRateLimitStore } from './utils/rateLimiter'
 import { DEFAULT_RETENTION, PURGE_LOGS_TASK_SLUG, runScheduledPurge } from './utils/retention'
 import { SUPPORT_STAFF_SLUG_CONFIG_KEY } from './utils/readSettings'
+import { guardStaffAccess } from './utils/staffAccountAccess'
+import { SUPPORT_SLUGS_CONFIG_KEY, usesSupportAttachments } from './utils/attachments'
+import { SUPPORT_AI_CONFIG_KEY } from './utils/aiProvider'
+import { withoutChannelRecipients } from './utils/channelRecipients'
+import { ensureTicketCounter } from './utils/ticketCounter'
 
 function viewConfig(component: string, path: string): AdminViewConfig {
   return { Component: component, path: path as `/${string}` }
@@ -55,7 +61,7 @@ function viewConfig(component: string, path: string): AdminViewConfig {
  *   plugins: [
  *     supportPlugin({
  *       features: { ai: true, timeTracking: true, sla: true },
- *       ai: { provider: 'anthropic', model: 'claude-haiku-4-5-20251001' },
+ *       ai: { provider: 'anthropic' },
  *       locale: 'fr',
  *     }),
  *   ],
@@ -81,7 +87,11 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     : config?.rateLimitStore
 
   return (incomingConfig: Config): Config => {
-    const existingCollections = incomingConfig.collections || []
+    const existingCollections = (incomingConfig.collections || []).map((collection) =>
+      collection.slug === slugs.users
+        ? { ...collection, access: guardStaffAccess(collection.access, slugs) }
+        : collection,
+    )
 
     // ─── Collections ─────────────────────────────────────
 
@@ -93,6 +103,7 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
       notificationSlug: config?.notificationSlug,
       ticketNumber: config?.ticketNumber,
       capabilities: config?.capabilities,
+      sla: features.sla !== false,
     }
     const messageOptions = {
       notificationSlug: config?.notificationSlug,
@@ -116,6 +127,11 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     ]
     if (config?.rateLimitStore === 'payload') {
       supportCollections.push(createSupportRateLimitsCollection(slugs.rateLimits))
+    }
+
+    // Private attachment storage, unless the host brings its own collection.
+    if (usesSupportAttachments(slugs)) {
+      supportCollections.push(createTicketAttachmentsCollection(slugs, config?.attachments))
     }
 
     // Auth logs (conditional)
@@ -230,6 +246,25 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
     return {
       ...incomingConfig,
       jobs,
+      // Plugins listed after this one can add the staff collection or replace its rules:
+      // apply them again on the final config.
+      onInit: async (payload) => {
+        const staff = payload.collections[slugs.users]
+        if (staff) {
+          // Payload's sanitized access type is the same set of functions.
+          Object.assign(staff.config.access, guardStaffAccess(staff.config.access, slugs))
+        }
+        await incomingConfig.onInit?.(payload)
+        if (!payload.collections[slugs.counters as never]) return
+        // Seeded here, outside any transaction, so simultaneous first tickets
+        // do not all try to create the counter.
+        try {
+          await ensureTicketCounter(payload, slugs)
+        } catch (err) {
+          payload.logger.warn(`[support] Could not seed the ticket counter: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      },
+      email: withoutChannelRecipients(incomingConfig.email),
       // Publish the resolved staff collection so the server-side readers share
       // ONE source of truth with the writers. `requireAdmin` compares against
       // `slugs.users`; the `payload-preferences` reads used to scope themselves
@@ -240,6 +275,8 @@ export function supportPlugin(config?: SupportPluginConfig): Plugin {
       custom: {
         ...incomingConfig.custom,
         [SUPPORT_STAFF_SLUG_CONFIG_KEY]: slugs.users,
+        [SUPPORT_SLUGS_CONFIG_KEY]: slugs,
+        [SUPPORT_AI_CONFIG_KEY]: features.ai !== false,
       },
       collections: config?.skipCollections
         ? existingCollections

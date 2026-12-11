@@ -1,9 +1,10 @@
-import type { Endpoint } from 'payload'
+import type { Endpoint, PayloadRequest } from 'payload'
 import { getFieldsToSign, jwtSign } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import crypto from 'crypto'
 import { dbFind, dbUpdate, dbCreate, dbFindByID } from '../utils/db'
-import { issueTwoFactorChallenge } from '../utils/twoFactorChallenge'
+import { hasTwoFactorProof, issueTwoFactorChallenge } from '../utils/twoFactorChallenge'
+import { isChannelAddress } from '../utils/channelRecipients'
 
 /**
  * POST /api/support/oauth/google
@@ -22,13 +23,6 @@ export const OAUTH_STATE_COOKIE = 'support-oauth-state'
 
 /** Same window as the Google authorization code: 10 minutes is plenty. */
 const OAUTH_STATE_MAX_AGE = 600
-
-/**
- * A successful `/support/2fa` verify stamps `twoFactorVerifiedAt`; the marker is
- * valid for this window then consumed. Mirrors `TWO_FA_WINDOW_MS` in
- * `collections/SupportClients.ts` — the two MUST stay in sync.
- */
-const TWO_FA_WINDOW_MS = 5 * 60 * 1000
 
 /**
  * Read one cookie from the request's own `Cookie` header.
@@ -70,6 +64,14 @@ function statesMatch(issued: string | null, returned: unknown): boolean {
   const right = Buffer.from(returned)
   // The length of a state is public; only its content needs a constant-time check
   return left.length === right.length && crypto.timingSafeEqual(left, right)
+}
+
+type ClientIdentity = {
+  id: number | string
+  email: string
+  firstName?: string
+  lastName?: string
+  company?: string
 }
 
 export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAuthGoogleOptions): Endpoint {
@@ -170,6 +172,11 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
             return Response.json({ error: 'email_not_verified' }, { status: 403 })
           }
 
+          // A channel contact's address is made up: owning that domain must not open their account.
+          if (isChannelAddress(profile.email)) {
+            return Response.json({ error: 'email_not_allowed' }, { status: 403 })
+          }
+
           const payload = req.payload
 
           // Resolve the account by the stable Google subject id first, then by the
@@ -180,7 +187,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
             depth: 0,
             overrideAccess: true,
           })
-          let clientDoc = byGoogle.docs[0] as { id: number | string; email: string } | undefined
+          let clientDoc = byGoogle.docs[0] as ClientIdentity | undefined
 
           if (!clientDoc) {
             const byEmail = await dbFind(payload, slugs.supportClients, {
@@ -189,7 +196,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
               depth: 0,
               overrideAccess: true,
             })
-            clientDoc = byEmail.docs[0] as { id: number | string; email: string } | undefined
+            clientDoc = byEmail.docs[0] as ClientIdentity | undefined
             if (clientDoc && profile.id) {
               await dbUpdate(payload, slugs.supportClients, {
                 id: clientDoc.id,
@@ -199,20 +206,18 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
             }
           }
 
-          // Auto-create account if needed (domain restriction enforced)
+          // Create an account only for a domain the host listed: no list, no sign-up.
+          // Existing accounts were resolved above and are unaffected.
           if (!clientDoc) {
-            const allowedDomains = options?.allowedEmailDomains
-            if (allowedDomains && allowedDomains.length > 0) {
-              const emailDomain = profile.email.split('@')[1]?.toLowerCase()
-              const isAllowed = allowedDomains.some(
-                (d: string) => d.toLowerCase() === emailDomain,
+            const emailDomain = profile.email.split('@')[1]?.toLowerCase()
+            const isAllowed = options?.allowedEmailDomains?.some(
+              (d: string) => d.toLowerCase() === emailDomain,
+            )
+            if (!isAllowed) {
+              return Response.json(
+                { error: 'Inscription non autorisée pour ce domaine email.' },
+                { status: 403 },
               )
-              if (!isAllowed) {
-                return Response.json(
-                  { error: 'Inscription non autorisée pour ce domaine email.' },
-                  { status: 403 },
-                )
-              }
             }
             const autoPassword = crypto.randomBytes(48).toString('base64url')
             const fullName = profile.name || profile.email.split('@')[0]
@@ -228,7 +233,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
                 password: autoPassword,
               },
               overrideAccess: true,
-            }) as { id: number | string; email: string }
+            }) as ClientIdentity
           }
 
           // Replay the 2FA rule BEFORE minting anything.
@@ -247,9 +252,7 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
           })) as { twoFactorEnabled?: boolean; twoFactorVerifiedAt?: string | null }
 
           if (twoFactorDoc?.twoFactorEnabled) {
-            const raw = twoFactorDoc.twoFactorVerifiedAt
-            const verifiedAt = raw ? new Date(raw).getTime() : 0
-            if (!(verifiedAt > Date.now() - TWO_FA_WINDOW_MS)) {
+            if (!hasTwoFactorProof(req.headers, clientDoc.id, twoFactorDoc.twoFactorVerifiedAt)) {
               // The authorization code is spent: the client has to restart the
               // whole flow after verifying, so the state goes with it.
               //
@@ -282,7 +285,9 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
           // Mint a Payload session WITHOUT touching the user's password.
           // Uses Payload's own jwtSign/getFieldsToSign so the token format matches
           // exactly, and replicates addSessionToUser for the sessions array.
-          const secret = process.env.PAYLOAD_SECRET
+          // `payload.secret`, not the environment variable: Payload derives its signing
+          // key from the configured secret, and verifies tokens against that one only.
+          const secret = payload.secret
           if (!secret) {
             return Response.json({ error: 'server_misconfigured' }, { status: 500 })
           }
@@ -333,7 +338,9 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
           // The state has done its job — do not leave it replayable.
           headers.append('Set-Cookie', clearedStateCookie())
 
-          return new Response(JSON.stringify({ user: clientDoc, exp }), {
+          // Named fields only: the stored document carries team-only ones.
+          const { id, email, firstName, lastName, company } = clientDoc
+          return new Response(JSON.stringify({ user: { id, email, firstName, lastName, company }, exp }), {
             status: 200,
             headers,
           })
@@ -344,6 +351,53 @@ export function createOAuthGoogleEndpoint(slugs: CollectionSlugs, options?: OAut
         console.error('[oauth/google] Error:', err)
         return Response.json({ error: 'oauth_error' }, { status: 500 })
       }
+    },
+  }
+}
+
+function redirect(location: string, cookies: string[]): Response {
+  const headers = new Headers({ Location: location, 'Cache-Control': 'no-store' })
+  for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+  return new Response(null, { status: 302, headers })
+}
+
+/**
+ * GET /api/support/oauth/google
+ * The browser half of the flow: the portal links here (`?action=login`) and Google
+ * redirects here with `?code&state`. Both are handed to the POST handler, so there
+ * is a single set of rules; only its answer is turned into a redirect.
+ *
+ * Every destination is a fixed path of the portal: nothing from the query string is
+ * ever redirected to or echoed back.
+ */
+export function createOAuthGoogleRedirectEndpoint(slugs: CollectionSlugs, options?: OAuthGoogleOptions): Endpoint {
+  const post = createOAuthGoogleEndpoint(slugs, options).handler
+  return {
+    path: '/support/oauth/google',
+    method: 'get',
+    handler: async (req) => {
+      const portal = `${process.env.NEXT_PUBLIC_SERVER_URL || ''}/support`
+      const query = new URL(req.url || '', 'http://localhost').searchParams
+      const backToLogin = (error: string, cookies = [clearedStateCookie()]) =>
+        redirect(`${portal}/login?error=${error}`, cookies)
+
+      const code = query.get('code')
+      const body = query.get('action') === 'login'
+        ? { action: 'login' }
+        : code ? { code, state: query.get('state') } : null
+      // No cookie touched here: any outside link can reach this branch, and must not
+      // break a sign-in in progress.
+      if (!body) return backToLogin(query.get('error') === 'access_denied' ? 'google_cancelled' : 'google_failed', [])
+
+      const res = await post({ payload: req.payload, headers: req.headers, json: async () => body } as unknown as PayloadRequest)
+      if (!res.ok) return backToLogin(res.status === 403 ? 'google_forbidden' : 'google_failed')
+
+      const data = (await res.json()) as { url?: string; requires2FA?: boolean }
+      const cookies = res.headers.getSetCookie()
+      if (data.url) return redirect(data.url, cookies)
+      // The code step of the portal needs the password: send them to that form.
+      if (data.requires2FA) return backToLogin('google_2fa', cookies)
+      return redirect(`${portal}/dashboard`, cookies)
     },
   }
 }

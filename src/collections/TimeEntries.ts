@@ -1,7 +1,9 @@
-import type { CollectionConfig, CollectionAfterChangeHook, CollectionAfterDeleteHook, PayloadRequest } from 'payload'
-import type { Payload } from 'payload'
+import type { CollectionConfig, CollectionAfterChangeHook, CollectionAfterDeleteHook, CollectionBeforeChangeHook, CollectionBeforeDeleteHook, PayloadRequest } from 'payload'
+import { isolateObjectProperty, type Payload } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { dbDelete } from '../utils/db'
 import { agentLinkedWhere } from '../utils/teamAccess'
+import { lockTicketRow, rollbackHooks, serverReq } from '../utils/transaction'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -10,12 +12,12 @@ import { agentLinkedWhere } from '../utils/teamAccess'
  * transaction. Reading or writing outside it would see a stale total and, on
  * SQLite, contend with the very transaction that triggered the hook.
  */
-async function recalculateTicketTime(
+async function sumTicketTime(
   payload: Payload,
   slugs: CollectionSlugs,
   ticketId: number | string,
   req?: PayloadRequest,
-): Promise<void> {
+): Promise<number> {
   // Sum all time entries for this ticket, paginating to avoid loading all at once
   let totalMinutes = 0
   let page = 1
@@ -41,19 +43,107 @@ async function recalculateTicketTime(
     page++
   }
 
-  await payload.update({
-    collection: slugs.tickets,
-    id: ticketId,
-    data: { totalTimeMinutes: totalMinutes },
+  return totalMinutes
+}
+
+/**
+ * `direct` writes the total through the adapter, without hooks or validation: for
+ * the ticket an entry has just left, which an old value of its own must not block.
+ */
+async function recalculateTicketTime(
+  payload: Payload,
+  slugs: CollectionSlugs,
+  ticketId: number | string,
+  req?: PayloadRequest,
+  direct = false,
+): Promise<void> {
+  const totalTimeMinutes = await sumTicketTime(payload, slugs, ticketId, req)
+  const write = { collection: slugs.tickets, id: ticketId, data: { totalTimeMinutes }, req }
+  if (direct) await payload.db.updateOne(write)
+  else await payload.update({ ...write, overrideAccess: true })
+}
+
+/** `req.context` key naming the ticket whose entries go because it is being deleted. */
+const DELETED_WITH_TICKET = 'supportDeletedWithTicket'
+
+/**
+ * Deletes the time entries of a ticket that is itself being deleted. The ticket
+ * must not go through `payload.update` then: that runs its hooks and automation
+ * rules, and rewrites every field and relation. Entries removed side by side
+ * duplicate its `hasMany` rows, and a linked ticket deleted at the same time is
+ * written back, which the database refuses. Only the total is written, straight
+ * to the column, so it stays true if the ticket deletion fails afterwards.
+ */
+export async function deleteTimeOfDeletedTicket(
+  req: PayloadRequest,
+  slugs: CollectionSlugs,
+  ticketId: number | string,
+): Promise<void> {
+  const entriesReq = isolateObjectProperty(req, ['context'])
+  entriesReq.context = { ...req.context, [DELETED_WITH_TICKET]: String(ticketId) }
+  const result = await dbDelete<{ errors?: Array<{ message: string }> }>(req.payload, slugs.timeEntries, {
+    where: { ticket: { equals: ticketId } },
     overrideAccess: true,
+    req: entriesReq,
+  })
+  // Delete-many collects per-document errors instead of throwing.
+  if (result?.errors?.length) {
+    throw new Error(`Could not delete the ${slugs.timeEntries} of ticket ${ticketId}: ${result.errors[0].message}`)
+  }
+  await req.payload.db.updateOne({
+    collection: slugs.tickets as never,
+    id: ticketId,
+    data: { totalTimeMinutes: await sumTicketTime(req.payload, slugs, ticketId, req) },
+    returning: false,
     req,
   })
 }
 
+/**
+ * Locks every ticket whose total this write changes: a moved entry rewrites the
+ * ticket it leaves too. Always lowest id first, so two opposite moves queue.
+ */
+function createLockTicket(slugs: CollectionSlugs): CollectionBeforeChangeHook {
+  return async ({ data, originalDoc, req }) => {
+    const tickets = new Map<string, unknown>()
+    for (const ticket of [originalDoc?.ticket, data.ticket ?? originalDoc?.ticket]) {
+      const id = ticket && typeof ticket === 'object' ? (ticket as { id?: unknown }).id : ticket
+      if (id !== undefined && id !== null && id !== '') tickets.set(String(id), id)
+    }
+    for (const key of [...tickets.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+      await lockTicketRow(req, slugs.tickets, tickets.get(key))
+    }
+    return data
+  }
+}
+
+/** Same queue for deletions: two rollups would each still count the other entry. */
+function createLockTicketOnDelete(slugs: CollectionSlugs): CollectionBeforeDeleteHook {
+  return async ({ id, req }) => {
+    const entry = await req.payload.findByID({
+      collection: slugs.timeEntries,
+      id,
+      depth: 0,
+      overrideAccess: true,
+      disableErrors: true,
+      req: serverReq(req),
+    })
+    if (entry?.ticket) await lockTicketRow(req, slugs.tickets, entry.ticket)
+  }
+}
+
 function createRecalculateTicketTime(slugs: CollectionSlugs): CollectionAfterChangeHook {
-  return async ({ doc, req }) => {
+  return async ({ doc, previousDoc, req }) => {
     if (!doc.ticket) return
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
+    // An entry moved to another ticket must leave the total it was counted in.
+    // That ticket is written through the adapter: validating all of it would let
+    // an old value of its own block the move, with the new total never written.
+    const previous = previousDoc?.ticket
+    const previousId = previous && typeof previous === 'object' ? previous.id : previous
+    if (previousId && String(previousId) !== String(ticketId)) {
+      await recalculateTicketTime(req.payload, slugs, previousId, req, true)
+    }
     await recalculateTicketTime(req.payload, slugs, ticketId, req)
   }
 }
@@ -67,6 +157,7 @@ function createRecalculateTicketTimeOnDelete(slugs: CollectionSlugs): Collection
   return async ({ doc, req }) => {
     if (!doc?.ticket) return
     const ticketId = typeof doc.ticket === 'object' ? doc.ticket.id : doc.ticket
+    if (req.context?.[DELETED_WITH_TICKET] === String(ticketId)) return
     try {
       await recalculateTicketTime(req.payload, slugs, ticketId, req)
     } catch (err) {
@@ -137,7 +228,10 @@ export function createTimeEntriesCollection(slugs: CollectionSlugs): CollectionC
       },
     ],
     hooks: {
+      ...rollbackHooks,
+      beforeChange: [createLockTicket(slugs)],
       afterChange: [createRecalculateTicketTime(slugs)],
+      beforeDelete: [createLockTicketOnDelete(slugs)],
       afterDelete: [createRecalculateTicketTimeOnDelete(slugs)],
     },
     access: {

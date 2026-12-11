@@ -2,6 +2,7 @@ import type { CollectionConfig, Where } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { resolveAccessibleTicketIds } from '../utils/ticketAccess'
 import { agentLinkedWhere } from '../utils/teamAccess'
+import { serverReq } from '../utils/transaction'
 
 // ─── Collection factory ──────────────────────────────────
 
@@ -76,7 +77,7 @@ export function createTicketActivityLogCollection(slugs: CollectionSlugs): Colle
         // Constrain by `ticket IN (...)` rather than a nested relationship filter
         // (security boundary). Empty set → sentinel id (fail closed).
         if (req.user?.collection === slugs.supportClients) {
-          const ids = await resolveAccessibleTicketIds(req.payload, slugs, req.user.id)
+          const ids = await resolveAccessibleTicketIds(req.payload, slugs, req.user.id, 'read', serverReq(req))
           return { ticket: { in: ids.length > 0 ? ids : [-1] } } as Where
         }
         return false

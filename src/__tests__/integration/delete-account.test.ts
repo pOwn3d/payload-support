@@ -30,9 +30,9 @@ describe('POST /support/delete-account erases every collection that holds the cl
       overrideAccess: true,
     })
 
-    const media = await payload.create({
-      collection: 'media',
-      data: { alt: 'attachment' },
+    const ownFile = await payload.create({
+      collection: slugs.attachments,
+      data: { alt: 'attachment', client: client.id },
       file: {
         name: 'erase-me.txt',
         data: Buffer.from('attachment body'),
@@ -60,7 +60,7 @@ describe('POST /support/delete-account erases every collection that holds the cl
         ticket: ticket.id,
         body: 'hello',
         authorType: 'client',
-        attachments: [{ file: media.id }],
+        attachments: [{ uploads: [ownFile.id] }],
       },
       overrideAccess: true,
     })
@@ -153,12 +153,70 @@ describe('POST /support/delete-account erases every collection that holds the cl
     expect(await countWhere(FIXED_SLUGS.ticketCollaborators, { email: { equals: email } })).toBe(0)
     expect(await countWhere(slugs.supportClients, { id: { equals: client.id } })).toBe(0)
 
-    // The uploaded file is gone from the host's media collection.
-    expect(await countWhere('media', { id: { equals: media.id } })).toBe(0)
+    // The uploaded file is gone.
+    expect(await countWhere(slugs.attachments, { id: { equals: ownFile.id } })).toBe(0)
 
     // Everybody else is untouched.
     expect(await countWhere(slugs.tickets, { id: { equals: otherTicket.id } })).toBe(1)
     expect(await countWhere(slugs.authLogs, { email: { equals: 'keep-me@example.com' } })).toBe(1)
     expect(await countWhere(slugs.supportClients, { id: { equals: other.id } })).toBe(1)
+  }, 120_000)
+})
+
+describe('POST /support/delete-account and attachment ownership', () => {
+  it('applies ownership to the referenced files', async () => {
+    const payload = await buildTestPayload()
+    const slugs = DEFAULT_SLUGS
+
+    const makeClient = (email: string) =>
+      payload.create({
+        collection: 'support-clients',
+        data: { email, password: PW, firstName: 'A', lastName: 'B', company: 'C' },
+        overrideAccess: true,
+      })
+    const leaving = await makeClient('leaving@example.com')
+
+    const upload = (name: string) =>
+      payload.create({
+        collection: 'media',
+        data: { alt: name },
+        file: { name, data: Buffer.from(name), mimetype: 'text/plain', size: name.length },
+        overrideAccess: true,
+      })
+    const siteFile = await upload('site-asset.txt')
+    const otherFile = await upload('other-upload.txt')
+
+    const ticketFor = (client: number | string) =>
+      payload.create({
+        collection: slugs.tickets,
+        data: { subject: 'S', description: 'x', client, status: 'open' },
+        overrideAccess: true,
+      })
+    const leavingTicket = await ticketFor(leaving.id)
+
+    await payload.create({
+      collection: slugs.ticketMessages,
+      data: {
+        ticket: leavingTicket.id,
+        body: 'refs',
+        authorType: 'client',
+        attachments: [{ file: siteFile.id }, { file: otherFile.id }],
+      },
+      overrideAccess: true,
+    })
+
+    const response = await createDeleteAccountEndpoint(slugs).handler!({
+      payload,
+      user: { ...leaving, collection: slugs.supportClients },
+      json: async () => ({ confirmPassword: PW }),
+    } as unknown as PayloadRequest)
+    expect(response.status).toBe(200)
+
+    const left = await payload.find({
+      collection: 'media',
+      where: { id: { in: [siteFile.id, otherFile.id] } },
+      overrideAccess: true,
+    })
+    expect(left.totalDocs).toBe(2)
   }, 120_000)
 })

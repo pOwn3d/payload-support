@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback } from 'react'
 import type { ClientInfo, CannedResponse } from '../types'
 import type { RichTextEditorHandle } from '../context'
+import { uploadAttachments } from '../../../portal/attachmentUpload'
 
 export function useReply(
   id: string | number | undefined,
@@ -78,20 +79,13 @@ export function useReply(
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
-  const uploadFiles = async (files: File[]): Promise<number[]> => {
-    const uploadedIds: number[] = []
-    for (const file of files) {
-      if (file.size > 1 * 1024 * 1024) continue
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('_payload', JSON.stringify({ alt: file.name }))
-      const uploadRes = await fetch('/api/media', { method: 'POST', credentials: 'include', body: formData })
-      if (uploadRes.ok) {
-        const d = await uploadRes.json()
-        if (d.doc?.id) uploadedIds.push(d.doc.id)
-      }
+  const uploadFiles = async (files: File[]) => {
+    try {
+      return await uploadAttachments(files.filter((f) => f.size <= 1 * 1024 * 1024))
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err))
+      throw err
     }
-    return uploadedIds
   }
 
   const resetReply = () => {
@@ -108,7 +102,7 @@ export function useReply(
     if (!replyBody.trim() || !id) return
     setSending(true)
     try {
-      const uploadedIds = await uploadFiles(replyFiles)
+      const uploaded = await uploadFiles(replyFiles)
       const finalBody = replyBody.trim() || (replyHtml ? '[Contenu enrichi]' : '')
       const messageData: Record<string, unknown> = {
         ticket: id,
@@ -119,8 +113,8 @@ export function useReply(
         skipNotification: isInternal || !notifyClient,
         ...(sendAsClient && client ? { authorClient: client.id } : {}),
       }
-      if (uploadedIds.length > 0) {
-        messageData.attachments = uploadedIds.map((mid) => ({ file: mid }))
+      if (uploaded.length > 0) {
+        messageData.attachments = uploaded
       }
 
       const res = await fetch('/api/ticket-messages', {
@@ -143,7 +137,7 @@ export function useReply(
     if (!replyBody.trim() || !id || !scheduleDate) return
     setSending(true)
     try {
-      const uploadedIds = await uploadFiles(replyFiles)
+      const uploaded = await uploadFiles(replyFiles)
       const messageData: Record<string, unknown> = {
         ticket: id,
         body: replyBody.trim(),
@@ -154,8 +148,8 @@ export function useReply(
         scheduledAt: new Date(scheduleDate).toISOString(),
         scheduledSent: false,
       }
-      if (uploadedIds.length > 0) {
-        messageData.attachments = uploadedIds.map((mid) => ({ file: mid }))
+      if (uploaded.length > 0) {
+        messageData.attachments = uploaded
       }
 
       const res = await fetch('/api/ticket-messages', {

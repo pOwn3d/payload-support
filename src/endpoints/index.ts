@@ -48,7 +48,7 @@ import { createResendNotificationEndpoint } from './resend-notification'
 import { createSeedKbEndpoint } from './seed-kb'
 import { createLoginEndpoint } from './login'
 import { createAuth2faEndpoint } from './auth-2fa'
-import { createOAuthGoogleEndpoint, type OAuthGoogleOptions } from './oauth-google'
+import { createOAuthGoogleEndpoint, createOAuthGoogleRedirectEndpoint, type OAuthGoogleOptions } from './oauth-google'
 import { createDeleteAccountEndpoint } from './delete-account'
 import { createMergeClientsEndpoint } from './merge-clients'
 import { createImportConversationEndpoint } from './import-conversation'
@@ -56,6 +56,7 @@ import { createProcessScheduledEndpoint } from './process-scheduled'
 import { createProcessSnoozeEndpoint } from './process-snooze'
 import { createProcessDigestsEndpoint } from './process-digests'
 import { createChannelsWebhookEndpoint } from './channels'
+import { createMarkReadEndpoint } from './mark-read'
 import { createVapidKeyEndpoint, createPushSubscribeEndpoint } from './push'
 import { createUserPrefsGetEndpoint, createUserPrefsPostEndpoint } from './user-prefs'
 import { createEscalateEndpoint } from './escalate'
@@ -63,6 +64,7 @@ import { createTicketFeedbackEndpoint } from './ticket-feedback'
 import { createTransferTicketEndpoint } from './transfer-ticket'
 import { createInviteCollaboratorEndpoint } from './invite-collaborator'
 import { createMcpEndpoint } from './mcp'
+import { createAttachmentTargetEndpoint } from './attachment-target'
 
 // Re-export all individual endpoint creators
 export { createAiEndpoint } from './ai'
@@ -102,7 +104,7 @@ export { createResendNotificationEndpoint } from './resend-notification'
 export { createSeedKbEndpoint } from './seed-kb'
 export { createLoginEndpoint } from './login'
 export { createAuth2faEndpoint } from './auth-2fa'
-export { createOAuthGoogleEndpoint } from './oauth-google'
+export { createOAuthGoogleEndpoint, createOAuthGoogleRedirectEndpoint } from './oauth-google'
 export { createDeleteAccountEndpoint } from './delete-account'
 export { createMergeClientsEndpoint } from './merge-clients'
 export { createImportConversationEndpoint } from './import-conversation'
@@ -110,6 +112,7 @@ export { createProcessScheduledEndpoint } from './process-scheduled'
 export { createProcessSnoozeEndpoint } from './process-snooze'
 export { createProcessDigestsEndpoint } from './process-digests'
 export { createChannelsWebhookEndpoint } from './channels'
+export { createMarkReadEndpoint } from './mark-read'
 export { createVapidKeyEndpoint, createPushSubscribeEndpoint } from './push'
 export { createUserPrefsGetEndpoint, createUserPrefsPostEndpoint } from './user-prefs'
 export type { UserPrefs } from './user-prefs'
@@ -148,7 +151,9 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
     createLoginEndpoint(slugs, rateLimitStore),
     createAuth2faEndpoint(slugs, rateLimitStore),
     createOAuthGoogleEndpoint(slugs, options?.oauth),
+    createOAuthGoogleRedirectEndpoint(slugs, options?.oauth),
     createDeleteAccountEndpoint(slugs),
+    createAttachmentTargetEndpoint(slugs),
     createMergeClientsEndpoint(slugs),
     createImportConversationEndpoint(slugs, rateLimitStore),
     createPurgeLogsEndpoint(slugs),
@@ -158,6 +163,7 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
     createEscalateEndpoint(slugs),
     createTicketFeedbackEndpoint(slugs),
     createTransferTicketEndpoint(slugs, rateLimitStore),
+    createMarkReadEndpoint(slugs),
     createInviteCollaboratorEndpoint(slugs, rateLimitStore),
   ]
 
@@ -181,7 +187,7 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
   if (!f || f.sla !== false) endpoints.push(createSlaCheckEndpoint(slugs))
   if (!f || f.autoClose !== false) {
     endpoints.push(createAutoCloseEndpoint(slugs))
-    endpoints.push(createSendReminderEndpoint(slugs, rateLimitStore))
+    endpoints.push(createSendReminderEndpoint(slugs, rateLimitStore, options?.capabilities))
   }
   if (!f || f.customStatuses !== false) endpoints.push(createStatusesEndpoint(slugs))
   if (!f || f.macros !== false) endpoints.push(createApplyMacroEndpoint(slugs))
@@ -203,7 +209,7 @@ export function createSupportEndpoints(slugs: CollectionSlugs, options?: Support
   if (!f || f.emailTracking !== false) {
     endpoints.push(createEmailStatsEndpoint(slugs, rateLimitStore), createTrackOpenEndpoint(slugs))
   }
-  if (!f || f.pendingEmails !== false) endpoints.push(createPendingEmailsProcessEndpoint(slugs))
+  if (!f || f.pendingEmails !== false) endpoints.push(createPendingEmailsProcessEndpoint(slugs, options?.capabilities))
   if (!f || f.scheduledReplies !== false) endpoints.push(createProcessScheduledEndpoint(slugs))
   if (!f || f.snooze !== false) endpoints.push(createProcessSnoozeEndpoint(slugs))
   // Opt-in, unlike the flags above: no flags at all means no MCP access.

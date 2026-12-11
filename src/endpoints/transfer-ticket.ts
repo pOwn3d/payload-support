@@ -1,11 +1,13 @@
 import type { Endpoint } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
+import { attachedFiles } from '../portal/attachmentUpload'
 import { handleAuthError, AuthError } from '../utils/auth'
 import { escapeHtml, emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
 import { principalRateKey, RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { dbFindByID, dbFind, dbCreate, dbCount } from '../utils/db'
 import { agentCanSeeTicket } from '../utils/teamAccess'
+import { publishedMessagesWhere } from '../utils/publishedMessages'
 
 // Simple RFC-5322 style sanity check — same level of strictness as the
 // portal forms used elsewhere in the plugin. Server-side validation only;
@@ -141,14 +143,9 @@ export function createTransferTicketEndpoint(slugs: CollectionSlugs, store?: Rat
           // emailLogs collection may not exist (feature disabled). Skip silently.
         }
 
-        // Fetch non-internal messages, ordered chronologically
+        // Only what the client already sees, ordered chronologically
         const messages = await dbFind(payload, slugs.ticketMessages, {
-          where: {
-            and: [
-              { ticket: { equals: ticketId } },
-              { isInternal: { equals: false } },
-            ],
-          },
+          where: publishedMessagesWhere(ticketId),
           sort: 'createdAt',
           limit: 200,
           depth: 1,
@@ -177,10 +174,8 @@ export function createTransferTicketEndpoint(slugs: CollectionSlugs, store?: Rat
 
           let attachmentsHtml = ''
           if (includeAttachments && Array.isArray(m.attachments) && m.attachments.length > 0) {
-            const items = m.attachments
-              .map((a: any) => {
-                const f = a?.file
-                if (!f || typeof f !== 'object') return ''
+            const items = attachedFiles<any>(m.attachments)
+              .map((f) => {
                 const url = f.url ? (f.url.startsWith('http') ? f.url : `${baseUrl}${f.url}`) : ''
                 const name = f.filename || f.title || 'pièce jointe'
                 if (!url) return `<li>${escapeHtml(name)} (lien indisponible)</li>`

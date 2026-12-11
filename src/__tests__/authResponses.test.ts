@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLoginEndpoint } from '../endpoints/login'
 import { OAUTH_STATE_COOKIE, createOAuthGoogleEndpoint } from '../endpoints/oauth-google'
 import { resolveSlugs } from '../utils/slugs'
-import { verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
+import { twoFactorProofCookie, verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
 
 const slugs = resolveSlugs()
 
@@ -24,7 +24,7 @@ function stubGoogleExchange() {
     })))
 }
 
-function oauthCallbackReq(args: {
+function googleCallbackReq(args: {
   cookie: string
   body: Record<string, unknown>
   client?: Record<string, unknown>
@@ -35,6 +35,8 @@ function oauthCallbackReq(args: {
     headers: new Headers(args.cookie ? { cookie: args.cookie } : {}),
     json: async () => args.body,
     payload: {
+      // The signing key a real instance derives from its configured secret.
+      secret: 'derived-test-signing-key',
       collections: {
         [slugs.supportClients]: {
           config: { auth: { tokenExpiration: 7200 }, fields: [] },
@@ -77,7 +79,7 @@ describe('authentication responses', () => {
     stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
       body: { code: 'code', state: 'state' },
     }) as never)
@@ -106,7 +108,7 @@ describe('authentication responses', () => {
     const fetchSpy = stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: '',
       // The historical bypass: state === cookieState, both attacker-supplied.
       body: { code: 'code', state: 'forged', cookieState: 'forged' },
@@ -123,7 +125,7 @@ describe('authentication responses', () => {
     stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=issued-state`,
       body: { code: 'code', state: 'other-state' },
     }) as never)
@@ -137,7 +139,7 @@ describe('authentication responses', () => {
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
     for (const state of [1, true, ['issued-state'], { value: 'issued-state' }]) {
-      const response = await endpoint.handler(oauthCallbackReq({
+      const response = await endpoint.handler(googleCallbackReq({
         cookie: `${OAUTH_STATE_COOKIE}=issued-state`,
         body: { code: 'code', state },
       }) as never)
@@ -174,7 +176,7 @@ describe('authentication responses', () => {
     stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
       body: { code: 'code', state: 'state' },
       client: { id: 1, email: 'client@example.com', twoFactorEnabled: true, twoFactorVerifiedAt: null },
@@ -197,20 +199,40 @@ describe('authentication responses', () => {
     expect(cookies).toContainEqual(expect.stringContaining('Max-Age=0'))
   })
 
-  it('mints the session over Google OAuth once 2FA was verified in the window', async () => {
+  it('does not mint a session over Google OAuth for a browser that did not enter the code', async () => {
     stubGoogleEnv()
     stubGoogleExchange()
 
     const update = vi.fn(async () => ({}))
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
+      body: { code: 'code', state: 'state' },
+      client: { id: 1, email: 'client@example.com', twoFactorEnabled: true, twoFactorVerifiedAt: new Date().toISOString() },
+      update,
+    }) as never)
+
+    expect((await response.json()).requires2FA).toBe(true)
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('payload-token='))).toBe(false)
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { twoFactorVerifiedAt: null } }))
+  })
+
+  it('mints the session over Google OAuth once 2FA was verified in the window', async () => {
+    stubGoogleEnv()
+    stubGoogleExchange()
+
+    const update = vi.fn(async () => ({}))
+    const verifiedAt = new Date()
+    const endpoint = createOAuthGoogleEndpoint(slugs)
+    const response = await endpoint.handler(googleCallbackReq({
+      // The browser that typed the code holds the matching proof.
+      cookie: `${OAUTH_STATE_COOKIE}=state; ${twoFactorProofCookie(1, verifiedAt).split(';')[0]}`,
       body: { code: 'code', state: 'state' },
       client: {
         id: 1,
         email: 'client@example.com',
         twoFactorEnabled: true,
-        twoFactorVerifiedAt: new Date().toISOString(),
+        twoFactorVerifiedAt: verifiedAt.toISOString(),
       },
       update,
     }) as never)

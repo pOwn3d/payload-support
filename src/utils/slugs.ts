@@ -31,6 +31,7 @@ export interface CollectionSlugs {
   replyDrafts: string
   users: string
   media: string
+  attachments: string
 }
 
 export const DEFAULT_SLUGS: CollectionSlugs = {
@@ -62,6 +63,7 @@ export const DEFAULT_SLUGS: CollectionSlugs = {
   replyDrafts: 'support-reply-drafts',
   users: 'users',
   media: 'media',
+  attachments: 'ticket-attachments',
 }
 
 /**

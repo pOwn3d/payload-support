@@ -4,7 +4,7 @@ import crypto, { createHmac } from 'crypto'
 import { RateLimiter, type RateLimitStore } from '../utils/rateLimiter'
 import { escapeHtml } from '../utils/emailTemplate'
 import { dbFind, dbUpdate } from '../utils/db'
-import { issueTwoFactorChallenge, normalizeEmail, verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
+import { issueTwoFactorChallenge, normalizeEmail, twoFactorProofCookie, verifyTwoFactorChallenge } from '../utils/twoFactorChallenge'
 
 function generateSecureCode(): string {
   // randomInt is uniform over [min, max): no modulo bias
@@ -179,7 +179,7 @@ export function createAuth2faEndpoint(slugs: CollectionSlugs, store?: RateLimitS
           if (new Date() > new Date(storedExpiry)) {
             await dbUpdate(payload, slugs.supportClients, {
               id: client.id,
-              data: { twoFactorCode: '', twoFactorExpiry: '' },
+              data: { twoFactorCode: '', twoFactorExpiry: null },
               overrideAccess: true,
             })
             return Response.json({ error: 'Code expiré. Veuillez en demander un nouveau.' }, { status: 400 })
@@ -194,9 +194,10 @@ export function createAuth2faEndpoint(slugs: CollectionSlugs, store?: RateLimitS
             return Response.json({ error: 'Code incorrect' }, { status: 400 })
           }
 
+          const verifiedAt = new Date()
           await dbUpdate(payload, slugs.supportClients, {
             id: client.id,
-            data: { twoFactorCode: '', twoFactorExpiry: '', twoFactorVerifiedAt: new Date().toISOString() },
+            data: { twoFactorCode: '', twoFactorExpiry: null, twoFactorVerifiedAt: verifiedAt.toISOString() },
             overrideAccess: true,
           })
 
@@ -205,7 +206,10 @@ export function createAuth2faEndpoint(slugs: CollectionSlugs, store?: RateLimitS
           // successful verification into a 500 for the caller.
           await verifyLimiter.reset(limiterKey, req)
 
-          return Response.json({ success: true, verified: true })
+          return Response.json(
+            { success: true, verified: true },
+            { headers: { 'Set-Cookie': twoFactorProofCookie(client.id, verifiedAt) } },
+          )
         }
 
         return Response.json({ error: 'Action invalide' }, { status: 400 })

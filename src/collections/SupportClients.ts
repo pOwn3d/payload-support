@@ -4,6 +4,8 @@ import type { CollectionSlugs } from '../utils/slugs'
 import type { SupportCapabilities } from '../types'
 import { escapeHtml, emailWrapper, emailButton, emailParagraph } from '../utils/emailTemplate'
 import { readSupportSettings } from '../utils/readSettings'
+import { hasTwoFactorProof } from '../utils/twoFactorChallenge'
+import { onceCommitted, rollbackHooks } from '../utils/transaction'
 
 // ─── Hooks ───────────────────────────────────────────────
 
@@ -14,6 +16,8 @@ function createSendInvitationOnCreate(slugs: CollectionSlugs): CollectionAfterCh
     // Only when an admin creates the client (not self-registration)
     if (req.user?.collection !== slugs.users) return doc
 
+    // After the commit: the reset token cannot be stored on an uncommitted row.
+    await onceCommitted(req, async () => {
     try {
       const { payload } = req
       const settings = await readSupportSettings(payload)
@@ -52,6 +56,7 @@ function createSendInvitationOnCreate(slugs: CollectionSlugs): CollectionAfterCh
     } catch (err) {
       console.error('[support-clients] Failed to send invitation email:', err)
     }
+    })
 
     return doc
   }
@@ -59,10 +64,8 @@ function createSendInvitationOnCreate(slugs: CollectionSlugs): CollectionAfterCh
 
 // ─── 2FA enforcement ─────────────────────────────────────
 
-// A successful /support/2fa "verify" stamps `twoFactorVerifiedAt`. Login is only
-// allowed within this window, after which the marker is consumed (single-use).
-const TWO_FA_WINDOW_MS = 5 * 60 * 1000
-
+// A successful /support/2fa "verify" stamps `twoFactorVerifiedAt` and gives the browser the
+// matching proof cookie. Login needs both, then consumes the marker (single-use).
 /**
  * Enforce 2FA at the auth layer for EVERY login path (custom endpoint AND the
  * native /api/<collection>/login), closing the bypass where a token was issued
@@ -72,9 +75,8 @@ const TWO_FA_WINDOW_MS = 5 * 60 * 1000
 function createEnforce2FA(slugs: CollectionSlugs): CollectionBeforeLoginHook {
   return async ({ req, user }) => {
     if (!(user as { twoFactorEnabled?: boolean })?.twoFactorEnabled) return user
-    const raw = (user as { twoFactorVerifiedAt?: string | null }).twoFactorVerifiedAt
-    const verifiedAt = raw ? new Date(raw).getTime() : 0
-    if (!(verifiedAt > Date.now() - TWO_FA_WINDOW_MS)) {
+    const verifiedAt = (user as { twoFactorVerifiedAt?: string | null }).twoFactorVerifiedAt
+    if (!hasTwoFactorProof(req.headers, user.id, verifiedAt)) {
       // Credentials valid, but a fresh 2FA verification is required.
       throw new APIError('2FA_REQUIRED', 401)
     }
@@ -156,7 +158,25 @@ export function createSupportClientsCollection(
       group: 'Support',
       defaultColumns: ['company', 'email', 'firstName', 'lastName', 'createdAt'],
     },
+    // Replaces Payload's route of the same name: portal accounts are never created by "first
+    // user" registration. They come from staff, Google sign-in, a ticket owner inviting a
+    // collaborator, the conversation import and channel webhooks, or the host's own code.
+    endpoints: [
+      {
+        path: '/first-register',
+        method: 'post',
+        handler: () => Response.json({ errors: [{ message: 'Forbidden' }] }, { status: 403 }),
+      },
+    ],
     fields: [
+      {
+        // Merged with Payload's auth email field: the address identifies the account
+        // (tickets, invitations, Google sign-in), so only staff change it.
+        name: 'email',
+        type: 'email',
+        required: true,
+        access: { update: adminOnlyFieldUpdate },
+      },
       {
         type: 'row',
         fields: [
@@ -427,6 +447,7 @@ export function createSupportClientsCollection(
       ] : []),
     ],
     hooks: {
+      ...rollbackHooks,
       beforeLogin: [createEnforce2FA(slugs)],
       afterChange: [createSendInvitationOnCreate(slugs)],
     },
@@ -440,6 +461,7 @@ export function createSupportClientsCollection(
         return false
       },
       delete: ({ req }) => req.user?.collection === slugs.users,
+      unlock: ({ req }) => req.user?.collection === slugs.users,
       read: ({ req }) => {
         if (req.user?.collection === slugs.users) return true
         if (req.user?.collection === slugs.supportClients) {

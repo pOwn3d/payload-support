@@ -42,15 +42,16 @@ export function createSatisfactionEndpoint(slugs: CollectionSlugs): Endpoint {
           )
         }
 
-        // Verify ticket belongs to client and is resolved
+        // Only the ticket's owner rates it: there is one survey per ticket.
         const ticket = await dbFindByID(payload, slugs.tickets, {
           id: ticketId,
           depth: 0,
-          overrideAccess: false,
-          user: req.user,
+          overrideAccess: true,
+          disableErrors: true,
         })
 
-        if (!ticket) {
+        const ownerId = typeof ticket?.client === 'object' ? ticket.client?.id : ticket?.client
+        if (!ticket || String(ownerId) !== String(req.user.id)) {
           return Response.json({ error: 'Ticket introuvable.' }, { status: 404 })
         }
 

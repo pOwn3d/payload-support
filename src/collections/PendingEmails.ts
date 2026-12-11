@@ -2,6 +2,7 @@ import type { CollectionConfig } from 'payload'
 import type { CollectionSlugs } from '../utils/slugs'
 import { verifySecret } from '../utils/webhookSecurity'
 import { agentLinkedWhere } from '../utils/teamAccess'
+import { attachmentsField } from './attachmentsField'
 
 // ─── Collection factory ──────────────────────────────────
 
@@ -71,18 +72,7 @@ export function createPendingEmailsCollection(slugs: CollectionSlugs): Collectio
         type: 'relationship',
         relationTo: slugs.supportClients,
       },
-      {
-        name: 'attachments',
-        type: 'array',
-        fields: [
-          {
-            name: 'file',
-            type: 'upload',
-            relationTo: slugs.media,
-            required: true,
-          },
-        ],
-      },
+      attachmentsField(slugs),
       {
         name: 'status',
         type: 'select',
