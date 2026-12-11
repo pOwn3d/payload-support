@@ -4,12 +4,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [7.1.0] - 2026-12-11
 
 **Billed amounts change.** Compare the periods you have not invoiced yet before relying on them.
 
 **Database migration required** on SQLite and Postgres: one nullable column on the tickets table.
-See [Upgrading](README.md#upgrading).
+Back up the database, then, in the same deploy and before the new code serves requests:
+
+```bash
+pnpm payload generate:types
+pnpm payload migrate:create fixed-amount-billed-at
+pnpm payload migrate
+```
+
+Without the column, reading tickets fails. Nothing to do on MongoDB. Details in
+[Upgrading](README.md#upgrading).
 
 ### Added
 
