@@ -434,6 +434,32 @@ Turning a flag **off** does not drop the table; the collection simply stops bein
 its rows become unreachable through Payload while still occupying the database. Drop it explicitly
 if that is what you want — see [Uninstall](#uninstall).
 
+### Deleting and merging
+
+Deleting a ticket also deletes its messages, time entries, history, ratings, surveys, reply drafts
+and collaborators. Merging two tickets moves those rows to the target before the source is deleted
+(a collaborator already on the target keeps that row only). Because a ticket holds a single rating
+and a single survey, a merge where both tickets have one is refused with `409`: delete one first
+(surveys are hidden in the admin panel, so delete a survey through the REST API).
+The target's total time is the sum of the time entries it ends up with; when time tracking is off,
+the two stored totals are added up instead. With time tracking on, a stored total that no entry
+explains is not carried over. The source ticket's own fields (subject, billing
+amount and payment status among them) go with it.
+Merging two clients moves what names the source client, then deletes it. Two things are removed
+rather than moved: its AI summary (the target's is rebuilt) and an invitation to a ticket the target
+is already invited to.
+
+**These operations are all or nothing only when your database has transactions on.** The Postgres
+adapter has them by default. **The SQLite adapter does not** unless you pass `transactionOptions`:
+without it a merge is not atomic, and neither is a deletion. A failure halfway leaves part of the
+rows moved or deleted. The record being merged away is deleted last, and only once nothing points
+at it, and a ticket merge moves the messages after everything else. Once the cause of the failure is
+gone, run the merge again to finish it.
+
+The bulk delete is not covered, and the admin list uses it even for a **single** ticked ticket:
+Payload runs it as one operation that carries on past a failing ticket, so that ticket may lose part
+of its rows. Delete from the ticket's own page to get the all-or-nothing behaviour.
+
 ## Attachments
 
 Files of ticket messages and pending emails live in the plugin's `ticket-attachments` collection.
@@ -963,7 +989,7 @@ turn the pixel — and the `email-logs` collection — off entirely.
 | Right | Endpoint |
 |---|---|
 | Access (art. 15) and portability (art. 20) | `GET /support/export-data`. The JSON is split in two: `providedByYou` (art. 20) and `derivedData` (art. 15 — the AI client summary, which portability does not cover). |
-| Erasure (art. 17) | `POST /support/delete-account`. Deletes the account and every row above that names it, plus the files of `ticket-attachments` that it uploaded or received and that no other message uses, in a single transaction. |
+| Erasure (art. 17) | `POST /support/delete-account`. Deletes the account and every row above that names it, plus the files of `ticket-attachments` that it uploaded or received and that no other message uses, in a single transaction when the database has them on (see [Deleting and merging](#deleting-and-merging)). |
 
 ### Uninstall
 
