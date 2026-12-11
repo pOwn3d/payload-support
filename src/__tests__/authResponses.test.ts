@@ -24,7 +24,7 @@ function stubGoogleExchange() {
     })))
 }
 
-function oauthCallbackReq(args: {
+function googleCallbackReq(args: {
   cookie: string
   body: Record<string, unknown>
   client?: Record<string, unknown>
@@ -79,7 +79,7 @@ describe('authentication responses', () => {
     stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
       body: { code: 'code', state: 'state' },
     }) as never)
@@ -108,7 +108,7 @@ describe('authentication responses', () => {
     const fetchSpy = stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: '',
       // The historical bypass: state === cookieState, both attacker-supplied.
       body: { code: 'code', state: 'forged', cookieState: 'forged' },
@@ -125,7 +125,7 @@ describe('authentication responses', () => {
     stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=issued-state`,
       body: { code: 'code', state: 'other-state' },
     }) as never)
@@ -139,7 +139,7 @@ describe('authentication responses', () => {
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
     for (const state of [1, true, ['issued-state'], { value: 'issued-state' }]) {
-      const response = await endpoint.handler(oauthCallbackReq({
+      const response = await endpoint.handler(googleCallbackReq({
         cookie: `${OAUTH_STATE_COOKIE}=issued-state`,
         body: { code: 'code', state },
       }) as never)
@@ -176,7 +176,7 @@ describe('authentication responses', () => {
     stubGoogleExchange()
 
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
       body: { code: 'code', state: 'state' },
       client: { id: 1, email: 'client@example.com', twoFactorEnabled: true, twoFactorVerifiedAt: null },
@@ -205,7 +205,7 @@ describe('authentication responses', () => {
 
     const update = vi.fn(async () => ({}))
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       cookie: `${OAUTH_STATE_COOKIE}=state`,
       body: { code: 'code', state: 'state' },
       client: { id: 1, email: 'client@example.com', twoFactorEnabled: true, twoFactorVerifiedAt: new Date().toISOString() },
@@ -224,7 +224,7 @@ describe('authentication responses', () => {
     const update = vi.fn(async () => ({}))
     const verifiedAt = new Date()
     const endpoint = createOAuthGoogleEndpoint(slugs)
-    const response = await endpoint.handler(oauthCallbackReq({
+    const response = await endpoint.handler(googleCallbackReq({
       // The browser that typed the code holds the matching proof.
       cookie: `${OAUTH_STATE_COOKIE}=state; ${twoFactorProofCookie(1, verifiedAt).split(';')[0]}`,
       body: { code: 'code', state: 'state' },
